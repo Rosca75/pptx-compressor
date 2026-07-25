@@ -104,7 +104,7 @@ function rowHtml(m) {
     <td class="select-cell"><input type="checkbox" class="row-select" data-part="${escapeHtml(m.partName)}"${isSel ? ' checked' : ''}></td>
     <td class="thumb-cell"><div class="thumb" data-part="${escapeHtml(m.partName)}"></div></td>
     <td class="part-name" title="${escapeHtml(m.partName)}">${escapeHtml(shortName(m.partName))}</td>
-    <td>${escapeHtml(m.isVideo ? 'video' : m.format)}</td>
+    <td>${escapeHtml(m.isVideo ? 'video' : m.format)}${crcBadge(m)}</td>
     <td class="num"${dimTitle(m)}>${formatDimensions(m.width, m.height)}</td>
     <td class="num">${formatBytes(m.bytes)}</td>
     <td>${m.hasAlpha ? 'yes' : '—'}</td>
@@ -135,6 +135,21 @@ function dimTitle(m) {
   const dpi = (state.options && state.options.displayTargetDpi) || 150;
   const px = Math.round(inches * dpi);
   return ` title="Shown on slide at up to ${cm} cm — needs ~${px}px at ${dpi} DPI"`;
+}
+
+/**
+ * Badge marking a part whose stored ZIP checksum did not match its bytes. The
+ * image is still whole and still renders — the archive's checksum is simply out
+ * of date (usually a sync tool that rewrote the image without updating it) — but
+ * we copy it through untouched rather than risk re-encoding damaged pixels.
+ * Returns an empty string for healthy parts.
+ */
+function crcBadge(m) {
+  if (!m.crcMismatch) return '';
+  const title = 'Stored checksum does not match this image’s bytes. ' +
+    'The image is copied through unchanged (never recompressed); ' +
+    'the output file gets a corrected checksum.';
+  return ` <span class="crc-badge" title="${escapeHtml(title)}">checksum</span>`;
 }
 
 /** Map an action label to a badge colour class (see table.css). */
@@ -271,6 +286,9 @@ function loadThumbnails(tbody, rows) {
   rows.forEach((m) => {
     // Vectors / media have no raster preview.
     if (['emf', 'wmf', 'svg', 'media', 'unknown'].includes(m.format)) return;
+    // Parts with a stale checksum are never decoded (the backend returns an
+    // empty preview for them anyway) — don't waste a round-trip.
+    if (m.crcMismatch) return;
     const cell = tbody.querySelector(`.thumb[data-part="${cssEscape(m.partName)}"]`);
     if (!cell) return;
     apiGetImagePreview(m.partName).then((b64) => {

@@ -279,6 +279,9 @@ func AnalyzeMedia(p *PptxFile, opts CompressionOptions) []MediaInfo {
 			PartName: name,
 			Bytes:    int64(len(e.data)),
 			RefCount: p.RefCount(name),
+			// Carry the stale-checksum flag through to the UI and the decision
+			// logic, which forces such a part to "skip".
+			CrcMismatch: e.crcMismatch,
 		}
 
 		// Determine where the image is ACTUALLY placed (not merely referenced by

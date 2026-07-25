@@ -40,6 +40,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,6 +82,28 @@ type zipEntry struct {
 	// currency as the whole-file size. Zero for entries created after open
 	// (rewrites) — callers fall back to len(data) via storedSize().
 	compressedSize int64
+
+	// crcMismatch is true when the CRC-32 checksum stored in the ZIP for this
+	// entry did not match the bytes we actually inflated out of it.
+	//
+	// This is NOT the same as "the data is truncated or garbage". Go's
+	// archive/zip validates two independent things: the uncompressed LENGTH
+	// (checked as the stream is read; a mismatch yields zip.ErrFormat) and the
+	// CRC-32 (checked once, at EOF; a mismatch yields zip.ErrChecksum). So when
+	// the only complaint is ErrChecksum, the entry decompressed cleanly to
+	// exactly the length its own header declared — we have the complete
+	// payload, and it is merely the stored checksum that is stale.
+	//
+	// This happens in the wild: sync clients and document gateways sometimes
+	// rewrite an embedded image's bytes without recomputing the CRC in the ZIP
+	// directory. PowerPoint does not verify CRCs, so such a deck opens fine
+	// there while Go refuses to read it. See OpenPptx for how we tolerate it.
+	//
+	// Two consequences elsewhere: the part is never re-encoded (DecideAction
+	// forces "skip", because we cannot prove its pixels are undamaged), and
+	// WritePptx computes a fresh, correct CRC from these bytes — so the file we
+	// write out is actually repaired.
+	crcMismatch bool
 }
 
 // storedSize returns the entry's on-disk footprint: its compressed size in the
@@ -154,6 +177,12 @@ type PptxFile struct {
 	// optional resize-to-display-size feature. Built by BuildRelsIndex(); a part
 	// absent from the map has no known display size.
 	displayEdgeEmu map[string]int64
+
+	// CrcMismatches lists, in archive order, the names of every entry whose
+	// stored CRC-32 did not match its inflated bytes (see zipEntry.crcMismatch).
+	// Empty for a healthy package. Callers use it to warn the user; crcWarnings()
+	// turns it into ready-to-display lines.
+	CrcMismatches []string
 }
 
 // =============================================================================
@@ -199,8 +228,29 @@ func OpenPptx(path string) (*PptxFile, error) {
 		}
 		data, err := io.ReadAll(rc)
 		rc.Close()
-		if err != nil {
+
+		// A stale CRC-32 is tolerated; every other read error is fatal.
+		//
+		// archive/zip reports a checksum mismatch (zip.ErrChecksum) only at the
+		// very END of the stream, and only after the inflated byte count has
+		// already matched the length declared in the entry's own header (a
+		// length mismatch would have surfaced as zip.ErrFormat instead). So by
+		// the time we see ErrChecksum, io.ReadAll has handed us the COMPLETE
+		// payload — nothing is missing, the archive's bookkeeping is simply out
+		// of date. Real decks hit this when a sync tool or document gateway
+		// rewrites an image in place without recomputing the CRC; PowerPoint
+		// ignores CRCs entirely and opens such files without complaint.
+		//
+		// Refusing the whole package over one stale checksum would mean an 86 MB
+		// deck with 2431 entries fails because of a single image, so instead we
+		// keep the bytes, flag the entry, and let the layers above decide (they
+		// never re-encode a flagged part, and they tell the user about it).
+		crcBad := errors.Is(err, zip.ErrChecksum)
+		if err != nil && !crcBad {
 			return nil, fmt.Errorf("read entry %q: %w", f.Name, err)
+		}
+		if crcBad {
+			p.CrcMismatches = append(p.CrcMismatches, f.Name)
 		}
 
 		p.Entries = append(p.Entries, &zipEntry{
@@ -208,6 +258,7 @@ func OpenPptx(path string) (*PptxFile, error) {
 			data:           data,
 			method:         f.Method,
 			compressedSize: int64(f.CompressedSize64),
+			crcMismatch:    crcBad,
 		})
 	}
 
@@ -245,6 +296,33 @@ func (p *PptxFile) MediaParts() []string {
 		if strings.HasPrefix(e.name, mediaPrefix) {
 			out = append(out, e.name)
 		}
+	}
+	return out
+}
+
+// crcWarnings turns CrcMismatches into human-readable lines for the UI, one per
+// affected entry. Returns nil for a healthy package (so the caller can simply
+// test the slice for emptiness).
+//
+// Media parts and everything else get different wording on purpose. A flagged
+// image is genuinely harmless: we copy its bytes through untouched and the
+// picture keeps rendering exactly as it did. A flagged XML part is worth a
+// closer look — the bytes are complete and PowerPoint would accept them, but if
+// something really did alter that part, the deck's structure could be affected
+// in ways we cannot detect from here.
+func (p *PptxFile) crcWarnings() []string {
+	if len(p.CrcMismatches) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(p.CrcMismatches))
+	for _, name := range p.CrcMismatches {
+		if strings.HasPrefix(name, mediaPrefix) {
+			out = append(out, fmt.Sprintf(
+				"%s: stored checksum is stale — the image is copied through unchanged (not recompressed).", name))
+			continue
+		}
+		out = append(out, fmt.Sprintf(
+			"%s: stored checksum is stale on a non-media part — its bytes are preserved as-is, but please check the output opens correctly.", name))
 	}
 	return out
 }

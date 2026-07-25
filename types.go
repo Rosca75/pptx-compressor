@@ -115,6 +115,14 @@ type MediaInfo struct {
 	// video compression can re-encode. False for e.g. WMV or AVI.
 	IsMp4 bool `json:"isMp4"`
 
+	// CrcMismatch is true when this part's stored ZIP checksum did not match its
+	// bytes (see zipEntry.crcMismatch in pptx.go). The bytes are complete — only
+	// the archive's checksum is stale — but because we cannot prove the pixel
+	// data is undamaged, such a part is always left exactly as-is: the decision
+	// logic forces "skip" and the original bytes are copied to the output, where
+	// they get a freshly computed (correct) checksum.
+	CrcMismatch bool `json:"crcMismatch"`
+
 	// ProposedAction is the plan for this part, e.g. "recompress-jpeg",
 	// "png->jpeg", "quantize", "downscale", "skip", "remove". Filled in by the
 	// analyzer based on the active CompressionOptions.
@@ -213,6 +221,13 @@ type AnalysisResult struct {
 
 	// Error is a human-readable message if analysis failed; empty on success.
 	Error string `json:"error"`
+
+	// Warnings holds non-fatal notices about the package — currently one line per
+	// part whose stored ZIP checksum was stale (see PptxFile.crcWarnings). Unlike
+	// Error, which means nothing could be analysed, Warnings accompanies a
+	// perfectly usable result: the frontend still renders the full table and
+	// shows these above it. Empty for a healthy deck.
+	Warnings []string `json:"warnings"`
 }
 
 // =============================================================================

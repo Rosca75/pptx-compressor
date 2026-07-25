@@ -8,7 +8,7 @@
 // font-bloated deck lands straight on the Fonts tab.
 
 import { state } from './state.js';
-import { formatBytes } from './helpers.js';
+import { formatBytes, escapeHtml } from './helpers.js';
 import { renderTable } from './table.js';
 import { renderVideos } from './videos.js';
 import { renderFonts } from './fonts.js';
@@ -42,6 +42,7 @@ export function renderAnalysis(analysis) {
 
   const cats = categoryStats(analysis);
 
+  renderWarnings(analysis);
   renderComposition(analysis);
   renderTable(analysis);       // Images tab
   renderVideos(analysis);      // Videos tab (list)
@@ -69,6 +70,35 @@ export function renderAnalysis(analysis) {
     .filter((k) => cats[k].count > 0)
     .sort((a, b) => cats[b].bytes - cats[a].bytes);
   setActiveTab(order[0] || 'images');
+}
+
+/**
+ * Render AnalysisResult.warnings above the composition bar, or hide the block
+ * when there are none.
+ *
+ * These are non-fatal notices — the analysis itself succeeded and the table
+ * below is complete. Today the only source is a part whose stored ZIP checksum
+ * did not match its bytes: PowerPoint ignores checksums so the deck opens fine,
+ * and rather than refusing the whole file we keep those parts byte-for-byte and
+ * say so here.
+ */
+function renderWarnings(analysis) {
+  const box = document.getElementById('analysis-warnings');
+  if (!box) return;
+
+  const warnings = (analysis && analysis.warnings) || [];
+  if (warnings.length === 0) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+
+  const items = warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('');
+  const heading = warnings.length === 1
+    ? '1 part needs attention'
+    : `${warnings.length} parts need attention`;
+  box.innerHTML = `<strong>${escapeHtml(heading)}</strong><ul>${items}</ul>`;
+  box.style.display = '';
 }
 
 /** Switch the visible panel and highlight the active tab button. */

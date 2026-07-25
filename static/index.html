@@ -87,6 +87,11 @@
            fonts.js. -->
       <div id="analysis-view" style="display:none">
 
+        <!-- Non-fatal notices about the package (e.g. parts whose stored ZIP
+             checksum is stale). Filled in by tabs.js from
+             AnalysisResult.warnings; stays hidden for a healthy deck. -->
+        <div class="analysis-warnings" id="analysis-warnings" style="display:none"></div>
+
         <!-- File-composition breakdown (images / videos / fonts / other). -->
         <div class="composition" id="composition"
              title="Shows how the file's total size is split between images, videos, embedded fonts and everything else — so you can see at a glance which category is worth compressing.">
