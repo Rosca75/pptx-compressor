@@ -57,6 +57,40 @@ func TestDecideTransparentPngStaysPng(t *testing.T) {
 	}
 }
 
+// A part whose stored checksum did not match its bytes is never re-encoded: we
+// have the whole payload, but not enough confidence in it to feed a lossy
+// encoder. It would otherwise be a textbook PNG→JPEG candidate.
+func TestDecideStaleCrcSkipped(t *testing.T) {
+	m := MediaInfo{
+		PartName: "ppt/media/i.png", Format: fmtPNG,
+		Width: 800, Height: 600, Bytes: 500 * 1024,
+		HasAlpha: false, CrcMismatch: true,
+	}
+	if a := DecideAction(m, CompressionOptions{Preset: "balanced"}); a.Kind != actSkip {
+		t.Fatalf("stale-CRC part → got %+v, want skip", a)
+	}
+	// Aggressive must not override the caution either.
+	if a := DecideAction(m, CompressionOptions{Preset: "aggressive"}); a.Kind != actSkip {
+		t.Fatalf("stale-CRC part (aggressive) → got %+v, want skip", a)
+	}
+}
+
+// ...but an explicit "remove" override still wins: deleting the part outright is
+// the user's decision and cannot corrupt anything.
+func TestDecideStaleCrcHonoursRemoveOverride(t *testing.T) {
+	m := MediaInfo{
+		PartName: "ppt/media/i.png", Format: fmtPNG,
+		Width: 800, Height: 600, Bytes: 500 * 1024, CrcMismatch: true,
+	}
+	opts := CompressionOptions{
+		Preset:            "balanced",
+		PerImageOverrides: map[string]string{"ppt/media/i.png": "remove"},
+	}
+	if a := DecideAction(m, opts); a.Kind != actRemove {
+		t.Fatalf("remove override on stale-CRC part → got %+v, want remove", a)
+	}
+}
+
 func TestDecideTinyImageSkipped(t *testing.T) {
 	m := MediaInfo{PartName: "ppt/media/i.png", Format: fmtPNG, Width: 10, Height: 10, Bytes: 2 * 1024, HasAlpha: false}
 	a := DecideAction(m, CompressionOptions{Preset: "balanced", MinSizeKB: 10})

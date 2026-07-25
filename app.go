@@ -145,6 +145,10 @@ func (a *App) AnalyzePptx(path string) AnalysisResult {
 		VideoBytes:       videoBytes,
 		FontBytes:        fontBytes,
 		OtherBytes:       otherBytes,
+		// Non-fatal notices (currently: parts with a stale ZIP checksum). The
+		// result itself is complete and usable; the frontend shows these above
+		// the table rather than replacing it.
+		Warnings: p.crcWarnings(),
 	}
 }
 
@@ -234,6 +238,12 @@ func (a *App) GetImagePreview(partName string) string {
 	e := p.entry(partName)
 	if e == nil || !isRasterFormat(detectFormat(e.data)) {
 		return "" // only raster parts have previews
+	}
+	if e.crcMismatch {
+		// Same caution as the compression path: we do not decode bytes whose
+		// checksum did not match. The frontend already skips the request for
+		// these parts; this is the backstop.
+		return ""
 	}
 
 	b64, err := thumbnailBase64(e.data, 160)

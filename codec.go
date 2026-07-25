@@ -458,6 +458,21 @@ func DecideAction(m MediaInfo, opts CompressionOptions) Action {
 		}
 	}
 
+	// A part whose stored checksum did not match its bytes is never re-encoded.
+	//
+	// We have the complete payload (see zipEntry.crcMismatch), and it is almost
+	// certainly intact — but "almost certainly" is not good enough to feed into a
+	// lossy re-encode. Decoding subtly damaged pixel data can succeed and still
+	// produce a visibly wrong picture, which we would then bake into the output.
+	// Copying the original bytes through instead is always at least as good as
+	// what the user has today, and the rewrite gives them a correct checksum.
+	//
+	// This sits AFTER the per-image override block so an explicit "remove" still
+	// wins: dropping the part entirely is the user's call and cannot corrupt it.
+	if m.CrcMismatch {
+		return Action{Kind: actSkip}
+	}
+
 	// Below the minimum size we never touch the image.
 	if m.Bytes < int64(opts.MinSizeKB)*1024 {
 		return Action{Kind: actSkip}

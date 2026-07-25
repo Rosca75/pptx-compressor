@@ -56,6 +56,21 @@
 .action-badge.skip       { background: rgba(245,166,35,0.15); color: var(--warning); }
 .action-badge.remove     { background: rgba(231,76,60,0.15);  color: var(--danger); }
 
+/* Stale-checksum marker in the format column. Amber like the "skip" action it
+   forces — the image is fine, we just decline to re-encode it. */
+.crc-badge {
+  display: inline-block;
+  padding: 1px var(--space-xs);
+  border-radius: var(--radius);
+  font-size: 0.65rem;
+  font-weight: var(--font-weight-semi);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: rgba(245,166,35,0.15);
+  color: var(--warning);
+  cursor: help;
+}
+
 /* ---------------------------------------------------------------------------
    Thumbnails (preview column) — with hover-to-enlarge
 --------------------------------------------------------------------------- */

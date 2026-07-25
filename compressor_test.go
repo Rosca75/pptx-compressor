@@ -8,6 +8,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/gif"
@@ -15,6 +16,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +26,13 @@ type mediaSpec struct {
 	name       string // e.g. "ppt/media/image1.png"
 	data       []byte
 	referenced bool // whether slide1 references it
+
+	// badCRC writes the part with a deliberately WRONG CRC-32 in the ZIP while
+	// the payload itself stays intact and correctly sized. This reproduces the
+	// real-world "a sync tool rewrote the image but never updated the checksum"
+	// case: Go's archive/zip returns zip.ErrChecksum for such an entry, whereas
+	// PowerPoint (which does not verify CRCs) opens the deck happily.
+	badCRC bool
 }
 
 // buildDeck writes a minimal but valid .pptx containing the given media parts.
@@ -92,7 +102,31 @@ func buildDeck(t *testing.T, media []mediaSpec) string {
 	write("ppt/_rels/presentation.xml.rels", []byte(presentationRels), false)
 	write("ppt/slides/slide1.xml", []byte(slide), false)
 	write("ppt/slides/_rels/slide1.xml.rels", []byte(slideRels), false)
+	// writeBadCRC stores a part verbatim but with a corrupted checksum. CreateRaw
+	// lets us supply the header fields ourselves, so the sizes stay honest (the
+	// entry still inflates to exactly its declared length) while only the CRC-32
+	// is wrong — precisely the condition OpenPptx is meant to tolerate.
+	writeBadCRC := func(name string, data []byte) {
+		hdr := &zip.FileHeader{
+			Name:               name,
+			Method:             zip.Store, // stored: raw bytes == payload bytes
+			CRC32:              crc32.ChecksumIEEE(data) ^ 0xFFFFFFFF,
+			CompressedSize64:   uint64(len(data)),
+			UncompressedSize64: uint64(len(data)),
+		}
+		w, err := zw.CreateRaw(hdr)
+		if err != nil {
+			t.Fatalf("write raw %q: %v", name, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatalf("write raw data %q: %v", name, err)
+		}
+	}
 	for _, m := range media {
+		if m.badCRC {
+			writeBadCRC(m.name, m.data)
+			continue
+		}
 		write(m.name, m.data, true)
 	}
 	if err := zw.Close(); err != nil {
@@ -153,6 +187,61 @@ func runSync(t *testing.T, path string, opts CompressionOptions) ProgressResult 
 	jobMutex.Lock()
 	defer jobMutex.Unlock()
 	return jobProgress
+}
+
+// End-to-end: one bad checksum among healthy images must not sink the run. The
+// flagged image is copied through byte-for-byte, its neighbours still compress,
+// and the user is told which part was affected.
+func TestPipelineSurvivesStaleCRC(t *testing.T) {
+	stale := photoPNG(t, 400, 300)
+	src := buildDeck(t, []mediaSpec{
+		{name: "ppt/media/image1.png", data: photoPNG(t, 900, 700), referenced: true},
+		{name: "ppt/media/image2.png", data: stale, referenced: true, badCRC: true},
+	})
+
+	prog := runSync(t, src, CompressionOptions{Preset: "balanced", MinSizeKB: 1})
+	if prog.State != "done" {
+		t.Fatalf("state = %q, errors=%v", prog.State, prog.Errors)
+	}
+
+	// The warning must name the part.
+	var mentioned bool
+	for _, e := range prog.Errors {
+		if strings.Contains(e, "ppt/media/image2.png") {
+			mentioned = true
+		}
+	}
+	if !mentioned {
+		t.Errorf("Errors = %v, want a line naming ppt/media/image2.png", prog.Errors)
+	}
+
+	out := readEntries(t, prog.OutputPath)
+
+	// The flagged part keeps its name, its extension AND its exact bytes — no
+	// re-encode, no PNG→JPEG rename.
+	got, ok := out["ppt/media/image2.png"]
+	if !ok {
+		t.Fatalf("flagged part missing from output; entries: %v", keysOf(out))
+	}
+	if !bytes.Equal(got, stale) {
+		t.Errorf("flagged part was modified: got %d bytes, want %d", len(got), len(stale))
+	}
+
+	// The healthy neighbour still got converted, so one bad entry did not
+	// disable compression for the rest of the deck.
+	if _, ok := out["ppt/media/image1.jpeg"]; !ok {
+		t.Errorf("healthy image was not converted; entries: %v", keysOf(out))
+	}
+}
+
+// keysOf lists a map's keys for readable failure messages.
+func keysOf(m map[string][]byte) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func TestPipelineConvertsOpaquePngAndShrinks(t *testing.T) {

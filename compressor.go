@@ -86,12 +86,15 @@ func runCompression(ctx context.Context, req CompressionRequest) {
 	// options so DecideAction sees the same facts the analyzer showed the user.
 	media := AnalyzeMedia(p, opts)
 
-	// Initialise progress.
+	// Initialise progress. Any stale-checksum notices from the open are seeded
+	// into Errors up front so the final report lists them alongside any
+	// per-image problems — those parts are copied through untouched.
 	jobMutex.Lock()
 	jobProgress = ProgressResult{
 		State:      "running",
 		TotalCount: len(media),
 		Results:    make([]ImageResult, 0, len(media)),
+		Errors:     p.crcWarnings(),
 	}
 	jobMutex.Unlock()
 

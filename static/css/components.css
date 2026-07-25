@@ -163,6 +163,24 @@ input:disabled, select:disabled { background: var(--bg-subtle); color: var(--tex
 .option-warning svg { width: 14px; height: 14px; flex-shrink: 0; margin-top: 2px; }
 
 /* ---------------------------------------------------------------------------
+   Analysis warnings (non-fatal notices above the composition bar)
+
+   Deliberately amber, not red: the analysis succeeded and the table below is
+   complete — these parts are simply handled conservatively. Red is reserved
+   for .report-errors, where something actually failed.
+--------------------------------------------------------------------------- */
+.analysis-warnings {
+  margin-bottom: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  background: rgba(245,166,35,0.12);
+  border-radius: var(--radius);
+  font-size: var(--font-size-small);
+  color: var(--warning);
+}
+.analysis-warnings ul { margin: var(--space-xs) 0 0 var(--space-md); }
+.analysis-warnings li { margin-top: 2px; word-break: break-word; }
+
+/* ---------------------------------------------------------------------------
    Report card details
 --------------------------------------------------------------------------- */
 .report-headline {

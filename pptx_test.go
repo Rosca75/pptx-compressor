@@ -14,12 +14,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -157,6 +160,155 @@ func TestOpenPptxValidation(t *testing.T) {
 	good := syntheticPptx(t)
 	if _, err := OpenPptx(good); err != nil {
 		t.Fatalf("open valid pptx: %v", err)
+	}
+}
+
+// =============================================================================
+// Stale ZIP checksums
+// =============================================================================
+//
+// Some decks arrive with a media part whose stored CRC-32 no longer matches its
+// bytes — typically a sync client or document gateway rewrote the image without
+// updating the archive's checksum. PowerPoint ignores CRCs and opens such files
+// fine, so refusing the whole 86 MB package over one stale checksum is the wrong
+// call. These tests pin the tolerance and, just as importantly, its limits.
+
+func TestOpenPptxToleratesStaleCRC(t *testing.T) {
+	good := makePNG(t, color.NRGBA{R: 10, G: 20, B: 30, A: 255})
+	bad := makePNG(t, color.NRGBA{R: 200, G: 100, B: 50, A: 255})
+
+	src := buildDeck(t, []mediaSpec{
+		{name: "ppt/media/image1.png", data: good, referenced: true},
+		{name: "ppt/media/image2.png", data: bad, referenced: true, badCRC: true},
+	})
+
+	p, err := OpenPptx(src)
+	if err != nil {
+		t.Fatalf("open with stale CRC should succeed, got: %v", err)
+	}
+
+	// The flagged part must be named, and only that one.
+	if len(p.CrcMismatches) != 1 || p.CrcMismatches[0] != "ppt/media/image2.png" {
+		t.Fatalf("CrcMismatches = %v, want [ppt/media/image2.png]", p.CrcMismatches)
+	}
+
+	// Crucially, the payload is COMPLETE despite the bad checksum: archive/zip
+	// validates the uncompressed length separately, so ErrChecksum alone never
+	// means missing bytes.
+	e := p.entry("ppt/media/image2.png")
+	if e == nil {
+		t.Fatal("flagged entry missing from package")
+	}
+	if !e.crcMismatch {
+		t.Error("entry not flagged with crcMismatch")
+	}
+	if !bytes.Equal(e.data, bad) {
+		t.Errorf("flagged entry bytes differ: got %d bytes, want %d", len(e.data), len(bad))
+	}
+
+	// The healthy part must be untouched and unflagged.
+	if h := p.entry("ppt/media/image1.png"); h == nil || h.crcMismatch || !bytes.Equal(h.data, good) {
+		t.Error("healthy entry was affected by its neighbour's bad checksum")
+	}
+
+	// And the warning text must name the part so the user can find it.
+	warnings := p.crcWarnings()
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "ppt/media/image2.png") {
+		t.Errorf("crcWarnings() = %v, want one line naming image2.png", warnings)
+	}
+}
+
+// A genuinely damaged entry — one that does NOT inflate to its declared length —
+// must still be a hard error. Tolerating a stale checksum must not turn into
+// tolerating truncated data.
+func TestOpenPptxRejectsTruncatedEntry(t *testing.T) {
+	pngBytes := makePNG(t, color.NRGBA{R: 1, G: 2, B: 3, A: 255})
+
+	dir := t.TempDir()
+	badPath := filepath.Join(dir, "truncated.pptx")
+	f, err := os.Create(badPath)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	zw := zip.NewWriter(f)
+
+	// Minimal valid skeleton so we fail on the media part, not on validation.
+	mustWrite := func(name string, data []byte) {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
+		if err != nil {
+			t.Fatalf("write %q: %v", name, err)
+		}
+		w.Write(data)
+	}
+	mustWrite("[Content_Types].xml", []byte(`<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>`))
+	mustWrite("ppt/presentation.xml", []byte(`<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"></p:presentation>`))
+
+	// Declare the full length but store only half the bytes.
+	half := pngBytes[:len(pngBytes)/2]
+	hdr := &zip.FileHeader{
+		Name:               "ppt/media/image1.png",
+		Method:             zip.Store,
+		CRC32:              crc32.ChecksumIEEE(pngBytes),
+		CompressedSize64:   uint64(len(half)),
+		UncompressedSize64: uint64(len(pngBytes)), // lies: more than we store
+	}
+	w, err := zw.CreateRaw(hdr)
+	if err != nil {
+		t.Fatalf("create raw: %v", err)
+	}
+	w.Write(half)
+	zw.Close()
+	f.Close()
+
+	if _, err := OpenPptx(badPath); err == nil {
+		t.Fatal("expected an error for a truncated entry, got nil")
+	}
+}
+
+// Writing the package back out recomputes every CRC from the bytes we hold, so
+// the output is not merely readable — it is repaired.
+func TestWritePptxRepairsStaleCRC(t *testing.T) {
+	bad := makePNG(t, color.NRGBA{R: 9, G: 9, B: 9, A: 255})
+	src := buildDeck(t, []mediaSpec{
+		{name: "ppt/media/image1.png", data: bad, referenced: true, badCRC: true},
+	})
+
+	// Sanity check: the fixture really is corrupt as far as archive/zip cares.
+	zr, err := zip.OpenReader(src)
+	if err != nil {
+		t.Fatalf("open fixture: %v", err)
+	}
+	var sawChecksumError bool
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		_, err = io.ReadAll(rc)
+		rc.Close()
+		if errors.Is(err, zip.ErrChecksum) {
+			sawChecksumError = true
+		}
+	}
+	zr.Close()
+	if !sawChecksumError {
+		t.Fatal("fixture is not actually corrupt — the test would prove nothing")
+	}
+
+	p, err := OpenPptx(src)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "out.pptx")
+	if err := p.WritePptx(out, false); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// Every entry of the output must now read without a checksum complaint...
+	got := readEntries(t, out) // readEntries t.Fatals on any read error
+	// ...and the image bytes must be preserved exactly.
+	if !bytes.Equal(got["ppt/media/image1.png"], bad) {
+		t.Error("image bytes changed during the repair round-trip")
 	}
 }
 
