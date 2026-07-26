@@ -23,9 +23,20 @@
     <div class="topbar-row">
       <span class="topbar-logo"><i data-feather="minimize-2"></i> PPTX Compressor</span>
 
-      <!-- File picker: shows the selected .pptx path -->
+      <!-- Mode switch: compress a single file, or every .pptx in a folder. -->
+      <div class="mode-switch" id="mode-switch"
+           title="Single file compresses one .pptx. Folder scans a directory and applies the same settings to every PowerPoint file it finds.">
+        <button type="button" class="mode-btn active" data-mode="single" id="mode-btn-single">
+          <i data-feather="file"></i> Single file
+        </button>
+        <button type="button" class="mode-btn" data-mode="folder" id="mode-btn-folder">
+          <i data-feather="folder"></i> Folder
+        </button>
+      </div>
+
+      <!-- File / folder picker: shows the selected path -->
       <div class="topbar-field topbar-file">
-        <label for="pptx-path">PowerPoint file</label>
+        <label for="pptx-path" id="path-label">PowerPoint file</label>
         <div class="input-group">
           <input type="text" id="pptx-path" placeholder="Select a .pptx file…" readonly
                  title="The PowerPoint file you want to shrink. This file is only read — the compressed result is always written to a separate copy, so your original is never changed.">
@@ -34,13 +45,19 @@
             <i data-feather="folder"></i> Open…
           </button>
         </div>
+        <!-- Batch-only: include subfolders in the scan. -->
+        <label class="recursive-label" id="recursive-label" style="display:none"
+               title="When ticked, the scan also looks inside every subfolder, not just the folder you chose.">
+          <input type="checkbox" id="opt-recursive">
+          Include subfolders
+        </label>
       </div>
 
       <!-- Primary actions -->
       <div class="topbar-buttons">
         <button class="btn btn-primary" id="analyze-btn" disabled
                 title="Inspect the file without changing it: list every image, video and embedded font, show where the file's size actually comes from, and estimate how much each could be shrunk. Always do this before compressing.">
-          <i data-feather="search"></i> Analyze
+          <i data-feather="search"></i> <span id="analyze-btn-label">Analyze</span>
         </button>
         <button class="btn btn-primary" id="compress-btn" disabled
                 title="Recompress the file using the options on the right, writing a smaller copy next to the original. Only images that would actually get smaller are re-encoded; everything else is copied through untouched.">
@@ -234,6 +251,33 @@
       <div class="report-card" id="report-card" style="display:none">
         <!-- rendered by report.js -->
       </div>
+
+      <!-- ================================================================= -->
+      <!-- Folder (batch) view — shown in Folder mode instead of the single-  -->
+      <!-- file analysis. Populated by batch.js.                              -->
+      <!-- ================================================================= -->
+      <div id="folder-view" style="display:none">
+        <!-- Pre-run summary: file count + total size. -->
+        <div class="folder-summary" id="folder-summary"></div>
+
+        <!-- Soft over-limit warning (many files); the user can proceed anyway. -->
+        <div class="folder-warning" id="folder-warning" style="display:none"></div>
+
+        <!-- The list of decks discovered by the scan. -->
+        <table class="media-table" id="folder-table" style="display:none">
+          <thead>
+            <tr>
+              <th>File</th>
+              <th class="num">Size</th>
+              <th id="folder-result-head" style="display:none">Result</th>
+            </tr>
+          </thead>
+          <tbody id="folder-tbody"></tbody>
+        </table>
+
+        <!-- Batch before/after report (shown when a batch run completes). -->
+        <div class="report-card" id="batch-report-card" style="display:none"></div>
+      </div>
     </div>
   </div>
 
@@ -342,6 +386,11 @@
              title="Overwrite the original file with the compressed version once it passes a safety check. Saves you from having a second file, but there is no undo — keep a backup if unsure.">
         <input type="radio" name="opt-output-mode" value="replace" disabled>
         Replace the original file
+      </label>
+      <label class="radio-label" id="output-archive-label" style="display:none"
+             title="Folder mode only: collect every compressed deck into a single .zip placed in the folder you scanned. Your original files are left untouched.">
+        <input type="radio" name="opt-output-mode" value="archive" disabled>
+        Archive all into one .zip
       </label>
       <p class="option-warning" id="replace-warning" style="display:none">
         <i data-feather="alert-triangle"></i>

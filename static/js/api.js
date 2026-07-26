@@ -82,3 +82,50 @@ export function apiGetImagePreview(partName) {
 export function apiOpenOutputFolder(path) {
   return GoApp().OpenOutputFolder(path || '');
 }
+
+// ---------------------------------------------------------------------------
+// Batch (folder) mode
+// ---------------------------------------------------------------------------
+
+/**
+ * Open the native folder picker.
+ * Wraps Go: SelectFolder() (string, error)
+ * @returns {Promise<string>} chosen folder path, or "" if cancelled.
+ */
+export function apiSelectFolder() {
+  return GoApp().SelectFolder();
+}
+
+/**
+ * Read-only preview of the .pptx files in a folder.
+ * Wraps Go: ScanFolder(path string, recursive bool) FolderScanResult
+ * @param {string} path - Absolute folder path.
+ * @param {boolean} recursive - Include subfolders.
+ * @returns {Promise<Object>} FolderScanResult { folder, recursive, files[],
+ *   count, totalBytes, overLimit, limit, error }.
+ */
+export function apiScanFolder(path, recursive) {
+  return GoApp().ScanFolder(path || '', !!recursive);
+}
+
+/**
+ * Start a background batch compression run over a folder.
+ * Wraps Go: StartBatchCompression(req BatchCompressionRequest) map[string]string
+ * Returns immediately; poll apiGetBatchProgress() for status.
+ * @param {Object} req - BatchCompressionRequest { folder, recursive, outputMode, options }.
+ * @returns {Promise<Object>} { status, message }.
+ */
+export function apiStartBatchCompression(req) {
+  return GoApp().StartBatchCompression(req);
+}
+
+/**
+ * Poll the current batch compression job status.
+ * Wraps Go: GetBatchProgress() BatchProgressResult
+ * @returns {Promise<Object>} BatchProgressResult { state, processedCount,
+ *   totalCount, currentFile, bytesBefore, bytesAfter, outputMode, outputPath,
+ *   results[], errors[] }.
+ */
+export function apiGetBatchProgress() {
+  return GoApp().GetBatchProgress();
+}

@@ -19,6 +19,25 @@ export const state = {
   /** Which category tab is active in the main area: 'images' | 'videos' | 'fonts'. */
   activeTab: 'images',
 
+  /**
+   * Which top-level mode is active: 'single' (compress one .pptx) or 'folder'
+   * (batch-compress every .pptx in a chosen folder). Drives which picker the
+   * "Open…" button uses and which flow Analyze/Compress run.
+   */
+  mode: 'single',
+
+  /** Absolute path of the selected folder in batch mode (null before selection). */
+  folderPath: null,
+
+  /** Whether the folder scan should include subfolders. */
+  recursive: false,
+
+  /** Latest FolderScanResult from ScanFolder (null before first scan). */
+  folderScan: null,
+
+  /** Latest BatchProgressResult from GetBatchProgress (null before first batch run). */
+  batchProgress: null,
+
   /** Interval timer ID for polling compression progress (null when idle). */
   pollTimer: null,
 

@@ -9,6 +9,7 @@ import { apiSelectPptxFile, apiAnalyzePptx } from './api.js';
 import { showToast } from './components.js';
 import { setOptionsEnabled } from './options.js';
 import { renderAnalysis } from './tabs.js';
+import { isFolderMode, onFolderSelect, onFolderScan } from './batch.js';
 
 /** Wire up the file picker and Analyze button. Called once on init. */
 export function initAnalyze() {
@@ -21,6 +22,8 @@ export function initAnalyze() {
 
 /** Open the native .pptx picker and store the chosen path. */
 async function onSelectFile() {
+  // Folder mode uses the directory picker instead (handled by batch.js).
+  if (isFolderMode()) return onFolderSelect();
   try {
     const path = await apiSelectPptxFile();
     if (!path) return; // user cancelled
@@ -37,6 +40,8 @@ async function onSelectFile() {
 
 /** Run analysis on the selected file and render the table. */
 async function onAnalyze() {
+  // Folder mode scans the directory instead (handled by batch.js).
+  if (isFolderMode()) return onFolderScan();
   if (!state.pptxPath) return;
   try {
     // TODO: show a loading state while the backend inventories the archive.
