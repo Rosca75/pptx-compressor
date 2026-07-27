@@ -25,6 +25,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -268,11 +269,73 @@ func (a *App) OpenOutputFolder(path string) error {
 		return fmt.Errorf("no path to open")
 	}
 	// Open the containing directory. wailsRuntime.BrowserOpenURL hands the path
-	// to the OS, which opens it in the default file manager.
+	// to the OS, which opens it in the default file manager. When path is itself
+	// a directory (batch copy/replace modes return the scanned folder), open it
+	// directly rather than its parent.
 	dir := path
-	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
-		dir = path[:i]
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+			dir = path[:i]
+		}
 	}
 	wailsRuntime.BrowserOpenURL(a.ctx, dir)
 	return nil
+}
+
+// =============================================================================
+// SelectFolder — native "choose folder" dialog (batch mode)
+// =============================================================================
+
+// SelectFolder opens the native OS directory picker and returns the absolute
+// path of the chosen folder, or an empty string if the user cancelled. It backs
+// the "Folder" mode where every .pptx in the folder is compressed together.
+func (a *App) SelectFolder() (string, error) {
+	return wailsRuntime.OpenDirectoryDialog(a.ctx, wailsRuntime.OpenDialogOptions{
+		Title: "Select a folder of PowerPoint files",
+	})
+}
+
+// =============================================================================
+// ScanFolder — read-only inventory of the .pptx files in a folder
+// =============================================================================
+
+// ScanFolder inspects folder (top-level only, or recursively when recursive is
+// true) without modifying anything and returns how many compressible .pptx files
+// it found and their combined size. The frontend shows this preview — and the
+// soft over-limit warning — before the user commits to a batch run.
+func (a *App) ScanFolder(path string, recursive bool) FolderScanResult {
+	return scanFolder(path, recursive)
+}
+
+// =============================================================================
+// StartBatchCompression — launch the background batch job
+// =============================================================================
+
+// StartBatchCompression launches batch compression for req in a background
+// goroutine and returns immediately with {"status":"running"}. The frontend then
+// polls GetBatchProgress() until the state is "done", "cancelled" or "error".
+// It shares jobCancel with the single-file job, so CancelCompression stops it.
+func (a *App) StartBatchCompression(req BatchCompressionRequest) map[string]string {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	jobMutex.Lock()
+	batchProgress = BatchProgressResult{State: "running", OutputMode: req.OutputMode}
+	jobCancel = cancel
+	jobMutex.Unlock()
+
+	go runBatchCompression(ctx, req)
+
+	return map[string]string{"status": "running", "message": "Batch compression started"}
+}
+
+// =============================================================================
+// GetBatchProgress — poll the current batch job status
+// =============================================================================
+
+// GetBatchProgress returns a snapshot of the running (or last) batch job. Called
+// by the frontend on a timer while a batch is active.
+func (a *App) GetBatchProgress() BatchProgressResult {
+	jobMutex.Lock()
+	defer jobMutex.Unlock()
+	return batchProgress
 }

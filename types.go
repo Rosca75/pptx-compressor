@@ -37,8 +37,14 @@ var (
 	jobProgress ProgressResult
 
 	// jobCancel cancels the currently running compression goroutine.
-	// nil when no job is running.
+	// nil when no job is running. Shared by the single-file and batch drivers
+	// (only one job runs at a time), so CancelCompression cancels either.
 	jobCancel context.CancelFunc
+
+	// batchProgress holds the current state of the running (or last) BATCH
+	// compression (folder mode). GetBatchProgress() returns a copy of this under
+	// jobMutex, exactly like jobProgress does for single-file runs.
+	batchProgress BatchProgressResult
 )
 
 // =============================================================================
@@ -391,5 +397,139 @@ type ProgressResult struct {
 
 	// Errors collects per-image or fatal error messages encountered during the
 	// run. A non-empty list does not necessarily mean the whole job failed.
+	Errors []string `json:"errors"`
+}
+
+// =============================================================================
+// Batch (folder) compression types
+// =============================================================================
+//
+// The batch feature applies one set of CompressionOptions to every .pptx in a
+// chosen folder. The frontend first calls ScanFolder to preview how many decks
+// were found and their combined size, then StartBatchCompression to run them.
+// GetBatchProgress is polled just like GetProgress, but reports at file-level
+// granularity across the whole batch.
+
+// FolderFileInfo is one .pptx discovered by a folder scan.
+type FolderFileInfo struct {
+	// Path is the absolute path of the .pptx.
+	Path string `json:"path"`
+
+	// Bytes is its size on disk.
+	Bytes int64 `json:"bytes"`
+}
+
+// FolderScanResult is the read-only preview returned by ScanFolder. It powers
+// the "N PowerPoint files · X MB" summary and the over-limit warning shown
+// before the user commits to a batch run.
+type FolderScanResult struct {
+	// Folder is the scanned directory (absolute).
+	Folder string `json:"folder"`
+
+	// Recursive echoes whether subfolders were included in this scan.
+	Recursive bool `json:"recursive"`
+
+	// Files is one entry per discovered .pptx, in a stable (sorted) order.
+	// Files already ending in "_compressed.pptx" are skipped so re-scanning a
+	// folder after a copy-mode run does not recompress prior outputs.
+	Files []FolderFileInfo `json:"files"`
+
+	// Count is len(Files); TotalBytes is the summed size of every discovered
+	// deck. Both are surfaced in the pre-run summary.
+	Count      int   `json:"count"`
+	TotalBytes int64 `json:"totalBytes"`
+
+	// OverLimit is true when Count exceeds Limit. There is no hard cap — this is
+	// purely a soft warning the frontend shows so the user can confirm or cancel
+	// before compressing a very large folder.
+	OverLimit bool `json:"overLimit"`
+
+	// Limit is the soft warning threshold (currently 200) so the UI can phrase
+	// the warning without hard-coding the number.
+	Limit int `json:"limit"`
+
+	// Error is a human-readable message if the scan failed; empty on success.
+	Error string `json:"error"`
+}
+
+// BatchCompressionRequest is what the frontend sends to StartBatchCompression.
+type BatchCompressionRequest struct {
+	// Folder is the directory to scan for .pptx files (absolute).
+	Folder string `json:"folder"`
+
+	// Recursive includes subfolders when true.
+	Recursive bool `json:"recursive"`
+
+	// OutputMode selects how each compressed deck is written:
+	//   "replace" — overwrite each original in place (after verification);
+	//   "copy"    — write "<name>_compressed.pptx" next to each original;
+	//   "archive" — collect every compressed deck into a single .zip placed in
+	//               the scanned folder; the originals are left untouched.
+	OutputMode string `json:"outputMode"`
+
+	// Options is the full set of user-chosen compression settings, applied
+	// identically to every file in the batch. Its ReplaceOriginal field is
+	// ignored — OutputMode drives the output behaviour instead.
+	Options CompressionOptions `json:"options"`
+}
+
+// BatchFileResult records the outcome of one deck within a batch run. The
+// frontend renders one row per file in the batch report.
+type BatchFileResult struct {
+	// Path is the source .pptx this row describes.
+	Path string `json:"path"`
+
+	// State is "done" (compressed, output written), "skipped" (nothing to gain
+	// or cancelled before it ran) or "error" (this file failed; the batch
+	// continued with the next one).
+	State string `json:"state"`
+
+	// BeforeBytes / AfterBytes are the whole-file sizes on disk before and after.
+	BeforeBytes int64 `json:"beforeBytes"`
+	AfterBytes  int64 `json:"afterBytes"`
+
+	// OutputPath is where this file's compressed result was written (the copy,
+	// the replaced original, or the staged file added to the archive). Empty for
+	// skipped/errored files.
+	OutputPath string `json:"outputPath"`
+
+	// Error is this file's failure message, if any.
+	Error string `json:"error"`
+}
+
+// BatchProgressResult is the polled status of a batch job. The frontend reads it
+// every ~500ms to drive an overall progress bar (files done / total) and, on
+// completion, the batch report.
+type BatchProgressResult struct {
+	// State is the lifecycle phase: "idle", "running", "done", "cancelled" or
+	// "error".
+	State string `json:"state"`
+
+	// ProcessedCount and TotalCount drive the progress bar (files done / total).
+	ProcessedCount int `json:"processedCount"`
+	TotalCount     int `json:"totalCount"`
+
+	// CurrentFile is the deck currently being processed (for display).
+	CurrentFile string `json:"currentFile"`
+
+	// BytesBefore and BytesAfter are the running whole-file totals across every
+	// processed deck, so the UI can show aggregate savings.
+	BytesBefore int64 `json:"bytesBefore"`
+	BytesAfter  int64 `json:"bytesAfter"`
+
+	// OutputMode echoes the request's mode so the report can phrase itself.
+	OutputMode string `json:"outputMode"`
+
+	// OutputPath is set when State becomes "done": for "archive" mode it is the
+	// produced .zip; for "copy"/"replace" it is the scanned folder (so the UI
+	// can offer an "open folder" button).
+	OutputPath string `json:"outputPath"`
+
+	// Results is one row per processed deck, accumulated as the batch proceeds
+	// and complete when State is "done".
+	Results []BatchFileResult `json:"results"`
+
+	// Errors collects fatal batch-level messages (per-file errors live on the
+	// individual BatchFileResult rows).
 	Errors []string `json:"errors"`
 }

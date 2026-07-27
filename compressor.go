@@ -61,42 +61,135 @@ type workResult struct {
 }
 
 // =============================================================================
-// runCompression — the whole job
+// runCompression — single-file job (thin wrapper over compressFileCore)
 // =============================================================================
 
 // runCompression executes a full compression job for req and stores the outcome
 // in the shared jobProgress. It is meant to run in its own goroutine (spawned by
 // StartCompression). ctx cancellation stops the run between images.
+//
+// The whole per-file pipeline lives in compressFileCore (shared with the batch
+// driver in batch.go). This function is a thin adapter that routes the core's
+// start / per-part / finish callbacks into the global jobProgress that
+// GetProgress() returns, so the single-file UI is unchanged.
 func runCompression(ctx context.Context, req CompressionRequest) {
 	opts := resolveOptions(req.Options)
 
-	// Open a FRESH copy of the source (never the cached analysis) so a run is
-	// independent of any prior analysis and the source stays untouched.
-	p, err := OpenPptx(req.Path)
+	// The single-file output always uses the "<name>_compressed.pptx" staging
+	// path; compressFileCore optionally moves it over the source when the user
+	// chose ReplaceOriginal.
+	stagingPath := compressedOutputPath(req.Path)
+
+	// onStart seeds the shared progress once the core knows the media count and
+	// any stale-checksum warnings from opening the deck.
+	onStart := func(total int, warnings []string) {
+		jobMutex.Lock()
+		jobProgress = ProgressResult{
+			State:      "running",
+			TotalCount: total,
+			Results:    make([]ImageResult, 0, total),
+			Errors:     warnings,
+		}
+		jobMutex.Unlock()
+	}
+
+	// onPart records one processed media part into the shared progress.
+	onPart := func(r workResult, after int64) {
+		jobMutex.Lock()
+		jobProgress.ProcessedCount++
+		jobProgress.CurrentFile = r.oldName
+		jobProgress.BytesBefore += r.before
+		jobProgress.BytesAfter += after
+		jobProgress.Results = append(jobProgress.Results, ImageResult{
+			PartName:    r.oldName,
+			Action:      r.action,
+			BeforeBytes: r.before,
+			AfterBytes:  after,
+		})
+		if r.err != nil {
+			jobProgress.Errors = append(jobProgress.Errors, r.err.Error())
+		}
+		jobMutex.Unlock()
+	}
+
+	oc, err := compressFileCore(ctx, req.Path, opts, stagingPath, onStart, onPart)
 	if err != nil {
-		finishError(fmt.Sprintf("open: %v", err))
+		finishError(err.Error())
 		return
 	}
-	if err := p.BuildRelsIndex(); err != nil {
-		finishError(fmt.Sprintf("rels: %v", err))
+	if oc.cancelled {
+		jobMutex.Lock()
+		jobProgress.State = "cancelled"
+		jobMutex.Unlock()
 		return
+	}
+
+	// Success — record final whole-file sizes and the output location.
+	jobMutex.Lock()
+	jobProgress.State = "done"
+	jobProgress.OutputPath = oc.outputPath
+	jobProgress.FileBytesBefore = oc.fileBytesBefore
+	jobProgress.FileBytesAfter = oc.fileBytesAfter
+	jobMutex.Unlock()
+}
+
+// =============================================================================
+// fileOutcome / compressFileCore — the reusable single-file pipeline
+// =============================================================================
+
+// fileOutcome is what compressFileCore reports about one processed .pptx: where
+// the verified output ended up and the whole-file before/after sizes. cancelled
+// is true when ctx fired before any output was written (no file produced).
+type fileOutcome struct {
+	outputPath      string // path of the verified output ("" when cancelled/failed)
+	fileBytesBefore int64  // source size on disk before the run
+	fileBytesAfter  int64  // output size on disk after the run
+	cancelled       bool   // true when the run was cancelled before writing
+}
+
+// compressFileCore runs the entire compression pipeline for ONE source .pptx and
+// writes a verified output to stagingPath. It is shared by the single-file
+// driver (runCompression) and the batch driver (runBatchCompression).
+//
+// It NEVER touches global state. Progress is reported through two callbacks so
+// each caller can aggregate however it likes:
+//   - onStart(total, warnings) fires once, after the media inventory is known.
+//   - onPart(result, afterBytes) fires once per processed media part.
+//
+// Golden rules enforced here (identical to the original single-file path):
+//   - workers are read-only on the package; a single coordinator applies results;
+//   - the output is written to stagingPath and re-verified before it is trusted;
+//   - when opts.ReplaceOriginal is set the verified staging file is moved over
+//     srcPath only AFTER it passes verification, so a bad run never harms the
+//     source.
+func compressFileCore(
+	ctx context.Context,
+	srcPath string,
+	opts CompressionOptions,
+	stagingPath string,
+	onStart func(total int, warnings []string),
+	onPart func(r workResult, after int64),
+) (fileOutcome, error) {
+	var oc fileOutcome
+
+	// Open a FRESH copy of the source (never a cached analysis) so a run is
+	// independent of any prior analysis and the source stays untouched.
+	p, err := OpenPptx(srcPath)
+	if err != nil {
+		return oc, fmt.Errorf("open: %w", err)
+	}
+	if err := p.BuildRelsIndex(); err != nil {
+		return oc, fmt.Errorf("rels: %w", err)
 	}
 
 	// Inventory media parts (format/dimensions/alpha/refCount) using the run's
 	// options so DecideAction sees the same facts the analyzer showed the user.
 	media := AnalyzeMedia(p, opts)
-
-	// Initialise progress. Any stale-checksum notices from the open are seeded
-	// into Errors up front so the final report lists them alongside any
-	// per-image problems — those parts are copied through untouched.
-	jobMutex.Lock()
-	jobProgress = ProgressResult{
-		State:      "running",
-		TotalCount: len(media),
-		Results:    make([]ImageResult, 0, len(media)),
-		Errors:     p.crcWarnings(),
+	if onStart != nil {
+		// Seed any stale-checksum notices from the open up front — those parts
+		// are copied through untouched.
+		onStart(len(media), p.crcWarnings())
 	}
-	jobMutex.Unlock()
 
 	// ---- worker pool ----------------------------------------------------
 	numWorkers := runtime.NumCPU()
@@ -144,17 +237,15 @@ func runCompression(ctx context.Context, req CompressionRequest) {
 	}()
 
 	// ---- coordinator ----------------------------------------------------
-	// Apply results to the package one at a time and update progress.
+	// Apply results to the package one at a time and report progress.
 	for r := range results {
-		applyResult(p, r)
+		applyResult(p, r, onPart)
 	}
 
 	// If we were cancelled, stop here without writing an output.
 	if ctx.Err() != nil {
-		jobMutex.Lock()
-		jobProgress.State = "cancelled"
-		jobMutex.Unlock()
-		return
+		oc.cancelled = true
+		return oc, nil
 	}
 
 	// ---- post-processing (behind option flags) --------------------------
@@ -167,16 +258,14 @@ func runCompression(ctx context.Context, req CompressionRequest) {
 
 	// ---- write output + safety check ------------------------------------
 	//
-	// We ALWAYS write to the "<name>_compressed.pptx" staging path first and
-	// verify it, even when the user asked to replace the original. Only once we
-	// have a proven-good file do we optionally move it over the source. This
-	// guarantees a failed or structurally-broken run never damages the original
-	// (domain rule: never modify the source until a verified output exists).
-	srcSizeBefore := fileSize(req.Path) // captured before any replace
-	stagingPath := compressedOutputPath(req.Path)
+	// We ALWAYS write to stagingPath first and verify it, even when the user
+	// asked to replace the original. Only once we have a proven-good file do we
+	// optionally move it over the source. This guarantees a failed or
+	// structurally-broken run never damages the original (domain rule: never
+	// modify the source until a verified output exists).
+	srcSizeBefore := fileSize(srcPath) // captured before any replace
 	if err := p.WritePptx(stagingPath, true); err != nil {
-		finishError(fmt.Sprintf("write output: %v", err))
-		return
+		return oc, fmt.Errorf("write output: %w", err)
 	}
 
 	// Re-open the written file and verify every relationship resolves. If the
@@ -184,8 +273,7 @@ func runCompression(ctx context.Context, req CompressionRequest) {
 	// file PowerPoint would refuse to open.
 	if err := verifyOutput(stagingPath); err != nil {
 		removeFile(stagingPath)
-		finishError(fmt.Sprintf("output failed safety check: %v", err))
-		return
+		return oc, fmt.Errorf("output failed safety check: %w", err)
 	}
 
 	// Decide the final destination. When ReplaceOriginal is set, move the
@@ -194,21 +282,17 @@ func runCompression(ctx context.Context, req CompressionRequest) {
 	// the deliverable.
 	outPath := stagingPath
 	if opts.ReplaceOriginal {
-		if err := os.Rename(stagingPath, req.Path); err != nil {
+		if err := os.Rename(stagingPath, srcPath); err != nil {
 			removeFile(stagingPath)
-			finishError(fmt.Sprintf("replace original: %v", err))
-			return
+			return oc, fmt.Errorf("replace original: %w", err)
 		}
-		outPath = req.Path
+		outPath = srcPath
 	}
 
-	// Success — record final whole-file sizes.
-	jobMutex.Lock()
-	jobProgress.State = "done"
-	jobProgress.OutputPath = outPath
-	jobProgress.FileBytesBefore = srcSizeBefore
-	jobProgress.FileBytesAfter = fileSize(outPath)
-	jobMutex.Unlock()
+	oc.outputPath = outPath
+	oc.fileBytesBefore = srcSizeBefore
+	oc.fileBytesAfter = fileSize(outPath)
+	return oc, nil
 }
 
 // =============================================================================
@@ -333,10 +417,13 @@ func transformPart(ctx context.Context, e *zipEntry, m MediaInfo, opts Compressi
 // applyResult — coordinator side; mutates the package for one result
 // =============================================================================
 
-// applyResult applies a worker's proposal to the package and updates progress.
-// Runs on a single goroutine, so package mutations (data swap, rename, rels
-// rewrite) are serialised and safe.
-func applyResult(p *PptxFile, r workResult) {
+// applyResult applies a worker's proposal to the package and reports the outcome
+// through onPart. Runs on a single goroutine, so package mutations (data swap,
+// rename, rels rewrite) are serialised and safe. It no longer touches global
+// state itself: the caller's onPart callback decides where progress is recorded
+// (single-file jobProgress or the batch aggregate), which is what lets the same
+// core power both drivers.
+func applyResult(p *PptxFile, r workResult, onPart func(r workResult, after int64)) {
 	after := r.before // default: unchanged
 
 	if r.newData != nil {
@@ -357,21 +444,9 @@ func applyResult(p *PptxFile, r workResult) {
 		}
 	}
 
-	jobMutex.Lock()
-	jobProgress.ProcessedCount++
-	jobProgress.CurrentFile = r.oldName
-	jobProgress.BytesBefore += r.before
-	jobProgress.BytesAfter += after
-	jobProgress.Results = append(jobProgress.Results, ImageResult{
-		PartName:    r.oldName,
-		Action:      r.action,
-		BeforeBytes: r.before,
-		AfterBytes:  after,
-	})
-	if r.err != nil {
-		jobProgress.Errors = append(jobProgress.Errors, r.err.Error())
+	if onPart != nil {
+		onPart(r, after)
 	}
-	jobMutex.Unlock()
 }
 
 // =============================================================================

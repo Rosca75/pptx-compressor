@@ -10,6 +10,7 @@ import { readOptions } from './options.js';
 import { showToast, showConfirm } from './components.js';
 import { renderReport } from './report.js';
 import { formatBytes } from './helpers.js';
+import { isFolderMode, onBatchCompress } from './batch.js';
 
 const POLL_MS = 500;
 
@@ -24,6 +25,8 @@ export function initCompress() {
 
 /** Start a compression run for the selected file with the current options. */
 async function onCompress() {
+  // Folder mode runs a batch instead (handled by batch.js).
+  if (isFolderMode()) return onBatchCompress();
   if (!state.pptxPath) return;
 
   const req = { path: state.pptxPath, options: readOptions() };

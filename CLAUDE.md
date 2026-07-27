@@ -41,6 +41,7 @@ pptx-compressor/
 ├── pptx.go           604 lines   ZIP open/rewrite, content types, .rels graph
 ├── analyzer.go       284 lines   media inventory + savings estimation + presets
 ├── compressor.go     496 lines   worker-pool compression pipeline + post-processing
+├── batch.go                      folder scan + batch driver (replace / copy / archive modes)
 ├── codec.go          642 lines   format detection, alpha, encoders, decision matrix, median-cut
 ├── video.go                      video detection, placeholder MP4, ffmpeg MP4 recompression
 ├── video_windows.go              Windows-only: hide ffmpeg's console window (+.exe suffix)
@@ -50,6 +51,7 @@ pptx-compressor/
 ├── codec_test.go     143 lines   detection / alpha / analyzer tests
 ├── decision_test.go  174 lines   decision-matrix and encoder tests
 ├── compressor_test.go 421 lines  end-to-end pipeline / scenario tests
+├── batch_test.go                 folder scan + batch (replace/copy/archive) + cancel tests
 ├── video_test.go                 video detection / decision / slide-order tests
 ├── wails.json                    Wails config (name, author, empty frontend:* fields)
 ├── go.mod / go.sum
@@ -72,6 +74,7 @@ pptx-compressor/
         ├── analyze.js                 File picker + Analyze flow → renderAnalysis
         ├── options.js                 Options panel: presets, read/enable, WebP + video wiring
         ├── compress.js    108 lines   StartCompression + progress polling + Cancel
+        ├── batch.js                   Folder mode: mode switch + folder scan + batch run + report
         ├── tabs.js                    Main area: composition breakdown + Images/Videos/Fonts tabs
         ├── table.js                   Images tab: previews, override, sorting
         ├── videos.js                  Videos tab: list of video parts
@@ -111,6 +114,10 @@ no `fetch()` calls. Instead:
 | `apiCancelCompression()`          | `App.CancelCompression() map[string]string`       |
 | `apiGetImagePreview(partName)`    | `App.GetImagePreview(partName) string`            |
 | `apiOpenOutputFolder(path)`       | `App.OpenOutputFolder(path) error`                |
+| `apiSelectFolder()`               | `App.SelectFolder() (string, error)`              |
+| `apiScanFolder(path, recursive)`  | `App.ScanFolder(path, recursive) FolderScanResult`|
+| `apiStartBatchCompression(req)`   | `App.StartBatchCompression(req) map[string]string`|
+| `apiGetBatchProgress()`           | `App.GetBatchProgress() BatchProgressResult`      |
 
 ### Long-running work — StartX / GetProgress / Cancel
 
@@ -149,14 +156,24 @@ All public methods on `*App` are automatically callable from JavaScript.
 | `GetProgress` | `() ProgressResult` | Poll job status/results |
 | `CancelCompression` | `() map[string]string` | Cancel the active job |
 | `GetImagePreview` | `(partName string) string` | Base64 thumbnail of one media part |
-| `OpenOutputFolder` | `(path string) error` | Reveal the result in the OS file manager |
+| `OpenOutputFolder` | `(path string) error` | Reveal the result in the OS file manager (opens a directory path directly, or a file's parent) |
+| `SelectFolder` | `() (string, error)` | Native "open folder" dialog (batch mode) |
+| `ScanFolder` | `(path string, recursive bool) FolderScanResult` | Read-only: count `.pptx` files + total size; sets `overLimit` above 200 |
+| `StartBatchCompression` | `(req BatchCompressionRequest) map[string]string` | Launch the background batch job |
+| `GetBatchProgress` | `() BatchProgressResult` | Poll batch status/results |
+
+Cancel is shared: `CancelCompression` cancels whichever job (single or batch) is
+running, since both reuse `jobCancel`/`jobMutex` and only one runs at a time.
 
 ### `types.go` — types and state only
 
 No logic. Contains:
 - The shared API types: `MediaInfo`, `AnalysisResult`, `CompressionOptions`,
   `CompressionRequest`, `ProgressResult`.
-- Global background-job state: `jobMutex`, `jobProgress`, `jobCancel`.
+- The batch API types: `FolderFileInfo`, `FolderScanResult`,
+  `BatchCompressionRequest`, `BatchFileResult`, `BatchProgressResult`.
+- Global background-job state: `jobMutex`, `jobProgress`, `batchProgress`,
+  `jobCancel` (all shared between single and batch modes).
 
 ### Business-logic files (stubs until BUILD.md)
 
@@ -164,7 +181,8 @@ No logic. Contains:
 |---|---|
 | `pptx.go` | ZIP open/rewrite, `[Content_Types].xml`, the `_rels` relationship graph |
 | `analyzer.go` | Media inventory, alpha/format detection, savings estimation |
-| `compressor.go` | Worker-pool pipeline that re-encodes eligible images |
+| `compressor.go` | Worker-pool pipeline that re-encodes eligible images. `compressFileCore` is the shared per-file engine used by both single and batch runs |
+| `batch.go` | Folder scan (`scanFolder`) + batch driver (`runBatchCompression`) with three output modes (replace / copy / archive) |
 | `codec.go` | Alpha-channel detection + JPEG (jpegli) / PNG / WebP encoders |
 | `resize.go` | CatmullRom high-quality downscaling |
 
@@ -192,6 +210,7 @@ static/js/
 ├── analyze.js    File picker + Analyze flow → renderAnalysis
 ├── options.js    Options panel: read values, enable/disable, video-control wiring
 ├── compress.js   StartCompression + GetProgress polling loop + Cancel
+├── batch.js      Folder mode: Single/Folder switch, folder scan + batch run + polling + report
 ├── tabs.js       Main area orchestrator: composition bar + Images/Videos/Fonts tabs
 ├── table.js      Renders the Images tab (media parts, excluding videos)
 ├── videos.js     Renders the Videos tab (list of video parts)
@@ -253,6 +272,16 @@ the user's data.
    candidate). Decide transparency by scanning actual pixels.
 8. **WebP is opt-in.** Only Microsoft 365 version 2402 and later can read WebP
    in PowerPoint, so WebP output is off by default.
+9. **Batch mode reuses the single-file engine.** `ScanFolder` is read-only and
+   skips `*_compressed.pptx` outputs, `~$*` lock files, and non-`.pptx` files;
+   it warns (but never blocks) above 200 files. `runBatchCompression` processes
+   decks sequentially through the same verified `compressFileCore`, so every
+   golden rule above still holds per file. The three output modes are:
+   **replace** (rename the verified result over the original), **copy**
+   (`<name>_compressed.pptx` next to each original — rule 5's default), and
+   **archive** (collect every compressed deck into one
+   `compressed_pptx_<timestamp>.zip` in the scanned folder; originals untouched).
+   A failure on one deck records an error for that file and the batch continues.
 
 ---
 
