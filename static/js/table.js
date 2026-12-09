@@ -97,6 +97,14 @@ function drawRows() {
 }
 
 /**
+ * Forget the ticked rows (e.g. when a different file is selected, so a stale
+ * selection never carries over). The next renderTable() redraws the bar.
+ */
+export function clearSelection() {
+  selected.clear();
+}
+
+/**
  * Write the Images tab badge: "<count> · <total size> · save ~<saving>".
  * The saving honours the per-image overrides (Skip saves nothing, Remove
  * saves the whole image), so this runs after every override change. Lives

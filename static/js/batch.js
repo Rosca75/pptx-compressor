@@ -46,6 +46,8 @@ export function initBatch() {
 
 /** Switch between 'single' and 'folder' mode and reconfigure the UI. */
 function setMode(mode) {
+  // Switching modes mid-run would reset the UI under a live job.
+  if (state.running) return;
   state.mode = mode === 'folder' ? 'folder' : 'single';
   const folder = state.mode === 'folder';
 
@@ -82,6 +84,9 @@ function setMode(mode) {
   // Video settings only apply to an analysed single deck (Folder mode never
   // shows them), so clear any choice left over from a previous analysis.
   updateVideoOptions(null);
+  // Per-image overrides belong to one analysed deck; a batch (or another
+  // file) must never inherit them.
+  state.overrides = {};
 
   // If archive was selected then we leave folder mode, fall back to a copy so a
   // single-file run never carries a folder-only output mode.
@@ -126,6 +131,9 @@ export function syncActionButtons() {
   const compressBtn = document.getElementById('compress-btn');
   if (analyzeBtn) analyzeBtn.style.display = show ? '' : 'none';
   if (compressBtn) compressBtn.style.display = show && !state.running ? '' : 'none';
+  // The Single/Folder switch is locked while a run is in progress and
+  // unlocked again when it ends (done, cancelled or error).
+  document.querySelectorAll('#mode-switch .mode-btn').forEach((b) => { b.disabled = state.running; });
 }
 
 /** Small visibility helper. */
@@ -148,6 +156,7 @@ export async function onFolderSelect() {
     document.getElementById('analyze-btn').disabled = false;
     document.getElementById('compress-btn').disabled = true;
     state.folderScan = null;
+    state.overrides = {}; // never send per-image overrides with a batch
     syncActionButtons(); // a folder is now selected: reveal Analyze/Compress
     clearBatchUI();
   } catch (e) {

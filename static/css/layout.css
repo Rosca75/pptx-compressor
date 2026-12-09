@@ -5,7 +5,10 @@
   grid-template-areas:
     "topbar  topbar"
     "main    options";
-  grid-template-columns: 1fr 300px;
+  /* minmax(0, ...) rather than plain 1fr: a 1fr track never shrinks below its
+     content's minimum width, which let the top bar push the page wider than
+     the window at narrow sizes (clipping Compress and the config toggle). */
+  grid-template-columns: minmax(0, 1fr) 300px;
   grid-template-rows: auto 1fr;
   height: 100vh;
 }
@@ -16,7 +19,7 @@
   grid-template-areas:
     "topbar"
     "main";
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 .app-layout.config-hidden .options-panel { display: none; }
 
@@ -25,6 +28,7 @@
 --------------------------------------------------------------------------- */
 .topbar {
   grid-area: topbar;
+  min-width: 0;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   padding: var(--space-md) var(--space-lg);
@@ -65,7 +69,14 @@
 .input-group { align-items: center; }
 /* min-width: 0 lets the path input shrink so the inline "Include subfolders"
    checkbox (Folder mode) fits without wrapping or growing the top bar. */
-.input-group input { flex: 1; min-width: 0; }
+/* width: 0 + flex: 1 lets the path input shrink to whatever room is left
+   (its intrinsic width would otherwise push the page wider than the window).
+   Scoped to #pptx-path so the "Include subfolders" checkbox keeps its size. */
+.input-group #pptx-path { flex: 1; min-width: 0; width: 0; }
+/* Keep a long "Folder of PowerPoint files" label from widening the field. */
+.topbar-file > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Fixed-size items keep their natural width; only the file field shrinks. */
+.topbar-logo, .mode-switch, .topbar-buttons, #config-toggle { flex-shrink: 0; }
 
 .topbar-buttons { display: flex; align-items: center; gap: var(--space-sm); }
 

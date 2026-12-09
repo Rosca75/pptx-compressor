@@ -258,7 +258,9 @@ input:disabled, select:disabled { background: var(--bg-subtle); color: var(--tex
 }
 .mode-btn svg { width: 14px; height: 14px; }
 .mode-btn + .mode-btn { border-left: 1px solid var(--border); }
-.mode-btn:hover { color: var(--primary); }
+.mode-btn:not(:disabled):hover { color: var(--primary); }
+/* Locked while a compression run is in progress (see syncActionButtons). */
+.mode-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .mode-btn.active { background: var(--primary); color: #fff; }
 
 /* Batch-only "include subfolders" checkbox, inline in the picker row. */
