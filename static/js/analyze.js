@@ -84,6 +84,7 @@ async function onAnalyze() {
 function resetForNewFile() {
   state.analysis = null;
   state.overrides = {}; // per-image AND per-video choices
+  state.options.removeFontTypefaces = []; // Fonts tab ticks (renderFonts redraws)
   clearSelection();
   clearVideoSelection();
   updateVideoOptions(null); // unticks Remove videos, sets compression to None

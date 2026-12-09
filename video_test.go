@@ -163,6 +163,26 @@ func TestDecidePerVideoOverride(t *testing.T) {
 	}
 }
 
+// TestDecideVideoMinSize pins down how the minimum-size threshold (the panel's
+// "Skip images under (KB)" field, MinSizeKB) applies to videos, which the
+// Videos tab mirrors in videoPlan (static/js/videos.js):
+//   - the GLOBAL video options ("Remove videos", compression levels) leave a
+//     video below the threshold untouched;
+//   - an explicit per-video "remove" ignores the threshold, exactly like an
+//     image "remove" override does.
+func TestDecideVideoMinSize(t *testing.T) {
+	// A 12 MB MP4 with the threshold set to ~20 MB.
+	m := MediaInfo{PartName: "ppt/media/media1.mp4", Format: fmtMedia, Bytes: 12 << 20, IsVideo: true, IsMp4: true}
+	opts := CompressionOptions{Preset: "balanced", MinSizeKB: 20000, RemoveVideos: true}
+	if a := DecideAction(m, opts); a.Kind != actSkip {
+		t.Fatalf("global remove below MinSizeKB → got %+v, want skip", a)
+	}
+	opts.PerImageOverrides = map[string]string{m.PartName: "remove"}
+	if a := DecideAction(m, opts); a.Kind != actRemoveVideo {
+		t.Fatalf("per-video remove below MinSizeKB → got %+v, want remove-video", a)
+	}
+}
+
 // TestTransformPartPerVideoRemove makes sure the per-video "remove" really
 // writes the placeholder MP4 and reports it as remove-video, even for a video
 // whose extension has no 1x1 image placeholder (e.g. .wmv).

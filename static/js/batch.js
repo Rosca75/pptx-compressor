@@ -87,6 +87,10 @@ function setMode(mode) {
   // Per-image overrides belong to one analysed deck; a batch (or another
   // file) must never inherit them.
   state.overrides = {};
+  // Same for the per-family font removals ticked in the Fonts tab: readOptions()
+  // sends them with every run, so a family ticked for one deck would otherwise
+  // be stripped from EVERY deck of a folder batch.
+  state.options.removeFontTypefaces = [];
 
   // If archive was selected then we leave folder mode, fall back to a copy so a
   // single-file run never carries a folder-only output mode.
@@ -157,6 +161,7 @@ export async function onFolderSelect() {
     document.getElementById('compress-btn').disabled = true;
     state.folderScan = null;
     state.overrides = {}; // never send per-image overrides with a batch
+    state.options.removeFontTypefaces = []; // ...nor one deck's font removals
     syncActionButtons(); // a folder is now selected: reveal Analyze/Compress
     clearBatchUI();
   } catch (e) {

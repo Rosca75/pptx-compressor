@@ -16,6 +16,7 @@
 
 import { formatBytes, formatSavings, escapeHtml, actionLabel } from './helpers.js';
 import { state } from './state.js';
+import { minSizeBytes } from './options.js';
 
 // Local render state (view-only; the source of truth stays in state.js).
 let currentVideos = [];
@@ -93,7 +94,8 @@ function drawRows() {
  *   Skip     -> skip, size unchanged
  *   Remove   -> remove-video (placeholder), unless the video is already
  *               smaller than the placeholder
- *   Compress -> the panel: "Remove videos" wins, else the MP4 level (MP4
+ *   Compress -> skip when below the minimum size or the checksum is stale;
+ *               otherwise the panel: "Remove videos" wins, else the MP4 level (MP4
  *               only, needs ffmpeg), else skip. A non-MP4 video set to
  *               Compress with a level chosen reads as "kept".
  * @returns {{action: string, est: number, note: string}} note = badge tooltip.
@@ -110,11 +112,21 @@ function videoPlan(m) {
       : keep('skip', 'Already smaller than the placeholder video, so it is kept.');
   }
 
-  // Compress: follow the Configuration panel.
+  // Compress: follow the Configuration panel. Like DecideAction, the global
+  // options never touch a part with a stale checksum or one below the current
+  // "Skip images under (KB)" value (the analysis-time estimates were made with
+  // the backend default, so the live threshold is checked here).
+  if (m.crcMismatch || (m.bytes || 0) < minSizeBytes()) {
+    return keep('skip', 'Below the minimum size ("Skip images under" in the Image settings) or has a stale checksum, so it is kept.');
+  }
   if (state.options.removeVideos) {
-    return ('removeAll' in est)
-      ? { action: 'remove-video', est: est.removeAll, note: 'Replaced with a tiny placeholder video ("Remove videos" is ticked).' }
-      : keep('skip', 'Below the minimum size or has a stale checksum, so it is kept.');
+    // "removeAll" is missing when the video was under the analysis-time
+    // minimum size; the per-video "remove" estimate is the same placeholder
+    // and is present whenever the placeholder is smaller than the video.
+    const ph = ('removeAll' in est) ? est.removeAll : est.remove;
+    return (ph != null)
+      ? { action: 'remove-video', est: ph, note: 'Replaced with a tiny placeholder video ("Remove videos" is ticked).' }
+      : keep('skip', 'Already smaller than the placeholder video, so it is kept.');
   }
   const level = state.ffmpegAvailable ? (state.options.videoCompression || 'none') : 'none';
   if (level === 'none') {
@@ -125,7 +137,7 @@ function videoPlan(m) {
   }
   return (level in est)
     ? { action: 'compress-video', est: est[level], note: `Re-encoded with ffmpeg (${level}).` }
-    : keep('skip', 'Below the minimum size or has a stale checksum, so it is kept.');
+    : keep('skip', 'Compression would not make it smaller, so it is kept.');
 }
 
 /** Build the HTML for one video row. */
@@ -255,13 +267,16 @@ function wireBulkControls() {
  * "Compress" rows show what the new default will do. options.js registers its
  * own listeners at startup (before this runs), so state.options is already
  * up to date when these fire. Looked up by ID; no markup is owned here.
+ * The minimum-size field (Image settings) also gates videos in DecideAction,
+ * so it redraws the rows too.
  */
 function wirePanelListeners() {
-  ['opt-remove-videos', 'opt-video-compression'].forEach((id) => {
+  ['opt-remove-videos', 'opt-video-compression', 'opt-min-size'].forEach((id) => {
     const el = document.getElementById(id);
     if (!el || el.dataset.videosWired) return;
     el.dataset.videosWired = '1';
     el.addEventListener('change', () => drawRows());
+    if (id === 'opt-min-size') el.addEventListener('input', () => drawRows());
   });
 }
 

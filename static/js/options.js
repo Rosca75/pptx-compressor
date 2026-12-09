@@ -250,6 +250,23 @@ export function setSectionOpen(key, open) {
 }
 
 /**
+ * The minimum part size, in bytes, below which the backend leaves a part
+ * untouched by the GLOBAL options. The "Skip images under (KB)" control lives
+ * in the Image settings, but DecideAction (codec.go) applies the same
+ * threshold to videos (an explicit per-video Skip/Remove ignores it). The
+ * Videos tab uses this so its "Proposed action" matches what Go will do.
+ * Mirrors resolveOptions (analyzer.go): 0 is floored to 10 KB.
+ * @returns {number}
+ */
+export function minSizeBytes() {
+  const el = els().minSize;
+  let kb = parseInt(el && el.value, 10);
+  if (isNaN(kb)) kb = 20; // readOptions() default
+  if (kb === 0) kb = 10;  // resolveOptions floor
+  return kb * 1024;
+}
+
+/**
  * Show only the Configuration sections that matter for what is on screen:
  *   - Folder mode, or no analysis yet -> General + Image settings (a batch run
  *     uses the image settings for every deck).
