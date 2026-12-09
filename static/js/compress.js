@@ -10,7 +10,7 @@ import { readOptions } from './options.js';
 import { showToast, showConfirm } from './components.js';
 import { renderReport } from './report.js';
 import { formatBytes } from './helpers.js';
-import { isFolderMode, onBatchCompress } from './batch.js';
+import { isFolderMode, onBatchCompress, syncActionButtons } from './batch.js';
 
 const POLL_MS = 500;
 
@@ -98,7 +98,8 @@ function stopPolling() {
 
 /** Toggle the top-bar UI between running and idle. */
 function setRunningUI(running) {
-  document.getElementById('compress-btn').style.display = running ? 'none' : '';
+  state.running = running;
+  syncActionButtons(); // hides Compress while running, restores it after
   document.getElementById('cancel-btn').style.display = running ? '' : 'none';
   document.getElementById('progress-section').style.display = running ? '' : 'none';
 }

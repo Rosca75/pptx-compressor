@@ -9,10 +9,10 @@
 
 import { state } from './state.js';
 import { formatBytes, escapeHtml } from './helpers.js';
-import { renderTable } from './table.js';
+import { renderTable, updateImagesTabMeta } from './table.js';
 import { renderVideos } from './videos.js';
 import { renderFonts } from './fonts.js';
-import { updateVideoOptions } from './options.js';
+import { updateVideoOptions, syncConfigSections } from './options.js';
 
 const TAB_IDS = ['images', 'videos', 'fonts'];
 
@@ -49,11 +49,10 @@ export function renderAnalysis(analysis) {
   updateVideoOptions(analysis); // Videos tab (controls)
   renderFonts(analysis);       // Fonts tab
 
-  // Per-tab size + potential badges.
-  setTabMeta('images', cats.images.count > 0
-    ? `${cats.images.count} · ${formatBytes(cats.images.bytes)}` +
-      (cats.images.potential > 0 ? ` · save ~${formatBytes(cats.images.potential)}` : '')
-    : 'none');
+  // Per-tab size + potential badges. The Images badge is owned by table.js
+  // because its "save ~X" figure depends on the per-image overrides and must
+  // be refreshed whenever they change.
+  updateImagesTabMeta();
   setTabMeta('videos', cats.videos.count > 0
     ? `${cats.videos.count} · ${formatBytes(cats.videos.bytes)}`
     : 'none');
@@ -104,6 +103,8 @@ function renderWarnings(analysis) {
 /** Switch the visible panel and highlight the active tab button. */
 export function setActiveTab(name) {
   state.activeTab = name;
+  // The Configuration panel shows the sections relevant to this tab.
+  syncConfigSections();
   TAB_IDS.forEach((k) => {
     const btn = document.getElementById('tab-btn-' + k);
     const panel = document.getElementById('panel-' + k);
@@ -117,16 +118,12 @@ export function setActiveTab(name) {
 function categoryStats(a) {
   const media = (a && a.media) || [];
   let imgCount = 0;
-  let imgPotential = 0;
   media.forEach((m) => {
-    if (m.isVideo) return;
-    imgCount++;
-    const save = (m.bytes || 0) - (m.estimatedBytes || 0);
-    if (save > 0) imgPotential += save;
+    if (!m.isVideo) imgCount++;
   });
   const fonts = (a && a.fonts) || [];
   return {
-    images: { count: imgCount, bytes: (a && a.imageBytes) || 0, potential: imgPotential },
+    images: { count: imgCount, bytes: (a && a.imageBytes) || 0 },
     videos: { count: (a && a.videoCount) || 0, bytes: (a && a.videoBytes) || 0 },
     // Every embedded-font byte is reclaimable, so the whole size is the potential.
     fonts: { count: fonts.length, bytes: (a && a.fontBytes) || 0 },
@@ -162,7 +159,7 @@ function renderComposition(a) {
     legend.innerHTML = segs.map((s) => {
       const pct = Math.round((s.bytes / denom) * 100);
       return `<span class="composition-key"><span class="composition-dot ${s.cls}"></span>` +
-             `${s.label} — ${formatBytes(s.bytes)} (${pct}%)</span>`;
+             `${s.label}: ${formatBytes(s.bytes)} (${pct}%)</span>`;
     }).join('');
   }
 }

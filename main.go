@@ -62,7 +62,7 @@ func main() {
 	// wails.Run() creates the window and starts the application event loop.
 	// This function blocks until the window is closed.
 	err = wails.Run(&options.App{
-		Title:     "PPTX Compressor — Shrink PowerPoint files",
+		Title:     "PPTX Compressor",
 		Width:     1280,
 		Height:    900,
 		MinWidth:  900,

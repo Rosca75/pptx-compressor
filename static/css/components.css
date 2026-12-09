@@ -72,9 +72,14 @@ input:disabled, select:disabled { background: var(--bg-subtle); color: var(--tex
    Bulk-selection action bar (above the analysis table)
 --------------------------------------------------------------------------- */
 .bulk-actions {
-  display: flex;
+  /* Both states (#bulk-quick and #bulk-selection) occupy the SAME grid cell;
+     the inactive one is visibility:hidden. The bar is therefore always as
+     tall as the taller state, so the table below never jumps when the user
+     ticks or unticks a row. */
+  display: grid;
+  grid-template-areas: "bar";
   align-items: center;
-  gap: var(--space-md);
+  min-height: 44px;
   margin-bottom: var(--space-md);
   padding: var(--space-sm) var(--space-md);
   background: var(--bg);
@@ -83,6 +88,15 @@ input:disabled, select:disabled { background: var(--bg-subtle); color: var(--tex
   box-shadow: var(--shadow);
   font-size: var(--font-size-small);
 }
+.bulk-actions .bulk-state {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-md);
+}
+.bulk-actions .bulk-state.inactive { visibility: hidden; }
+.bulk-actions .bulk-label { color: var(--text-light); font-weight: var(--font-weight-semi); }
 .bulk-actions .bulk-count { font-weight: var(--font-weight-semi); color: var(--primary); }
 .bulk-actions .bulk-field { display: flex; align-items: center; gap: var(--space-sm); color: var(--text-light); }
 .bulk-actions .bulk-field select { padding: 2px var(--space-xs); font-size: var(--font-size-small); }
@@ -244,11 +258,14 @@ input:disabled, select:disabled { background: var(--bg-subtle); color: var(--tex
 }
 .mode-btn svg { width: 14px; height: 14px; }
 .mode-btn + .mode-btn { border-left: 1px solid var(--border); }
-.mode-btn:hover { color: var(--primary); }
+.mode-btn:not(:disabled):hover { color: var(--primary); }
+/* Locked while a compression run is in progress (see syncActionButtons). */
+.mode-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .mode-btn.active { background: var(--primary); color: #fff; }
 
-/* Batch-only "include subfolders" checkbox under the picker. */
+/* Batch-only "include subfolders" checkbox, inline in the picker row. */
 .recursive-label {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);

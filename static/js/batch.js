@@ -17,7 +17,7 @@ import {
   apiOpenOutputFolder,
 } from './api.js';
 import { showToast, showConfirm } from './components.js';
-import { setOptionsEnabled, readOptions } from './options.js';
+import { setOptionsEnabled, readOptions, updateVideoOptions, syncConfigSections } from './options.js';
 import { formatBytes, formatSavings, escapeHtml } from './helpers.js';
 
 const POLL_MS = 500;
@@ -46,6 +46,8 @@ export function initBatch() {
 
 /** Switch between 'single' and 'folder' mode and reconfigure the UI. */
 function setMode(mode) {
+  // Switching modes mid-run would reset the UI under a live job.
+  if (state.running) return;
   state.mode = mode === 'folder' ? 'folder' : 'single';
   const folder = state.mode === 'folder';
 
@@ -69,13 +71,22 @@ function setMode(mode) {
   toggle('recursive-label', folder);
   toggle('output-archive-label', folder);
 
-  // Reset selection + buttons for the new mode.
+  // Reset selection + buttons for the new mode. With no selection in the new
+  // mode, syncActionButtons() hides Analyze and Compress.
   state.pptxPath = null;
   state.folderPath = null;
   state.analysis = null;
   state.folderScan = null;
   document.getElementById('analyze-btn').disabled = true;
   document.getElementById('compress-btn').disabled = true;
+  syncActionButtons();
+
+  // Video settings only apply to an analysed single deck (Folder mode never
+  // shows them), so clear any choice left over from a previous analysis.
+  updateVideoOptions(null);
+  // Per-image overrides belong to one analysed deck; a batch (or another
+  // file) must never inherit them.
+  state.overrides = {};
 
   // If archive was selected then we leave folder mode, fall back to a copy so a
   // single-file run never carries a folder-only output mode.
@@ -96,6 +107,33 @@ function setMode(mode) {
 
   // Options are only meaningful once something has been analysed/scanned.
   setOptionsEnabled(false);
+  // Show the configuration sections relevant to this mode.
+  syncConfigSections();
+}
+
+/**
+ * Whether the current mode has something selected: a .pptx in Single file
+ * mode, a folder in Folder mode.
+ */
+export function hasSelection() {
+  return state.mode === 'folder' ? !!state.folderPath : !!state.pptxPath;
+}
+
+/**
+ * Show Analyze and Compress only once the current mode has a selection (they
+ * are hidden, not just disabled, before that). During a run Compress stays
+ * hidden because Cancel takes its place (state.running). Their enabled state
+ * is managed separately by the analyze/scan flows.
+ */
+export function syncActionButtons() {
+  const show = hasSelection();
+  const analyzeBtn = document.getElementById('analyze-btn');
+  const compressBtn = document.getElementById('compress-btn');
+  if (analyzeBtn) analyzeBtn.style.display = show ? '' : 'none';
+  if (compressBtn) compressBtn.style.display = show && !state.running ? '' : 'none';
+  // The Single/Folder switch is locked while a run is in progress and
+  // unlocked again when it ends (done, cancelled or error).
+  document.querySelectorAll('#mode-switch .mode-btn').forEach((b) => { b.disabled = state.running; });
 }
 
 /** Small visibility helper. */
@@ -118,6 +156,8 @@ export async function onFolderSelect() {
     document.getElementById('analyze-btn').disabled = false;
     document.getElementById('compress-btn').disabled = true;
     state.folderScan = null;
+    state.overrides = {}; // never send per-image overrides with a batch
+    syncActionButtons(); // a folder is now selected: reveal Analyze/Compress
     clearBatchUI();
   } catch (e) {
     showToast('Could not open folder: ' + e, 'error');
@@ -161,9 +201,8 @@ function renderScan(scan) {
   if (warn) {
     if (scan.overLimit) {
       warn.innerHTML =
-        '<i data-feather="alert-triangle"></i> That is a lot of files (over ' +
-        scan.limit + '). Compressing them all can take a while — you can still ' +
-        'proceed, or narrow the folder first.';
+        '<i data-feather="alert-triangle"></i> Over ' + scan.limit +
+        ' files: compressing them all may take a while.';
       warn.style.display = '';
     } else {
       warn.style.display = 'none';
@@ -267,7 +306,7 @@ function prepareBatchRows() {
     const cell = tr.querySelector('.folder-result');
     if (cell) {
       cell.style.display = '';
-      cell.textContent = '—';
+      cell.textContent = '-';
       cell.className = 'folder-result';
     }
   });
@@ -307,7 +346,8 @@ function stopPolling() {
 
 /** Toggle the top-bar UI between running and idle (shared look with single). */
 function setRunningUI(running) {
-  document.getElementById('compress-btn').style.display = running ? 'none' : '';
+  state.running = running;
+  syncActionButtons(); // hides Compress while running, restores it after
   document.getElementById('cancel-btn').style.display = running ? '' : 'none';
   document.getElementById('progress-section').style.display = running ? '' : 'none';
 }

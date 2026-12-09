@@ -40,3 +40,13 @@ export function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+
+/**
+ * Human-readable version of a backend action code for badges, e.g.
+ * "png->jpeg" becomes "png to jpeg". Display only: the raw code is still used
+ * for colouring (badgeClass) and is never sent back to Go.
+ */
+export function actionLabel(action) {
+  if (!action) return "";
+  return String(action).replace(/->/g, " to ");
+}

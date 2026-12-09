@@ -59,7 +59,7 @@ pptx-compressor/
 │   ├── ci.yml                    vet + gofmt + build matrix (ubuntu/windows/macos)
 │   └── release.yml               tag v* → wails build windows/amd64 → release
 └── static/                       ← active frontend (embedded via //go:embed all:static)
-    ├── index.html                 3-zone layout: top bar / tabbed main area / options panel
+    ├── index.html                 3-zone layout: top bar / tabbed main area / Configuration panel
     ├── css/
     │   ├── base.css        67 lines   Design tokens, reset, typography
     │   ├── layout.css     143 lines   3-zone CSS grid
@@ -72,7 +72,7 @@ pptx-compressor/
         ├── helpers.js      42 lines   Pure formatting utilities
         ├── components.js   59 lines   showToast(), showConfirm()
         ├── analyze.js                 File picker + Analyze flow → renderAnalysis
-        ├── options.js                 Options panel: presets, read/enable, WebP + video wiring
+        ├── options.js                 Configuration panel: sections per tab, presets, read/enable, WebP + video wiring
         ├── compress.js    108 lines   StartCompression + progress polling + Cancel
         ├── batch.js                   Folder mode: mode switch + folder scan + batch run + report
         ├── tabs.js                    Main area: composition breakdown + Images/Videos/Fonts tabs
@@ -208,7 +208,7 @@ static/js/
 ├── helpers.js    Pure formatting utilities (formatBytes, formatSavings, ...)
 ├── components.js showToast(), showConfirm()
 ├── analyze.js    File picker + Analyze flow → renderAnalysis
-├── options.js    Options panel: read values, enable/disable, video-control wiring
+├── options.js    Configuration panel: sections per tab, read values, enable/disable, video wiring
 ├── compress.js   StartCompression + GetProgress polling loop + Cancel
 ├── batch.js      Folder mode: Single/Folder switch, folder scan + batch run + polling + report
 ├── tabs.js       Main area orchestrator: composition bar + Images/Videos/Fonts tabs
@@ -224,19 +224,32 @@ The Main Area is split into three tabs — **Images / Videos / Fonts** — above
 file-composition breakdown that shows where the bytes actually are (images /
 videos / fonts / other). Each tab header shows that category's size and
 potential saving, and a tab is greyed out when its category is empty. Videos and
-fonts are acted on from their own tabs (video remove/compress; per-font strip),
-not from the Options Panel.
+fonts are acted on as follows: per-font strip in the Fonts tab; video remove/compress
+in the Configuration panel.
+
+The **Configuration panel** (right) is hidden by default and toggled from the top
+bar. Its sections follow the active tab: Images (and before analysis / Folder
+mode) = General settings + Image compression settings; Videos = General settings +
+Video compression settings; Fonts = General settings only. General settings =
+output file + cleanup; the preset only affects image settings. Explanations live
+in hover tooltips, not paragraphs. Analyze/Compress stay hidden until a file or
+folder is selected, and the top bar keeps the same height in both modes. The
+Images tab always shows a bulk bar: quick actions (Skip all, Compress all,
+Skip < 1 MB, Skip < 500 KB, Compress layout images only) with no selection, the
+bulk override controls with a selection. Per-image choices are shown as
+Compress / Skip / Remove (Compress is sent as no override). No em dashes in
+user-visible text.
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  Top Bar: [file path][Open…]  [Analyze][Compress][Cancel]      │
 │  [━━━━━━━━━ progress bar (during compression) ━━━━━━━━━━━]     │
 ├───────────────────────────────────────────┬────────────────────┤
-│  Main Area                                 │  Options Panel     │
-│  Composition bar (images/videos/fonts/…)   │  preset, quality,  │
-│  [ Images | Videos | Fonts ] tabs          │  max edge, min     │
-│  active tab's table / font list            │  size, format &    │
-│  + before/after report card                │  cleanup toggles   │
+│  Main Area                                 │  Configuration     │
+│  Composition bar (images/videos/fonts/…)   │  General settings  │
+│  [ Images | Videos | Fonts ] tabs          │  + Image or Video  │
+│  active tab's table / font list            │  settings (per tab,│
+│  + before/after report card                │  hidden by default)│
 └───────────────────────────────────────────┴────────────────────┘
 ```
 
