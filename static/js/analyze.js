@@ -1,15 +1,16 @@
 // analyze.js — File selection + read-only analysis flow.
 //
 // Wires the "Open…" and "Analyze" buttons in the top bar. Selecting a file
-// enables Analyze; a successful analysis populates state.analysis and enables
+// reveals and enables Analyze (Analyze/Compress are hidden until then); a
+// successful analysis populates state.analysis and enables
 // Compress. All Go calls go through api.js.
 
 import { state } from './state.js';
 import { apiSelectPptxFile, apiAnalyzePptx } from './api.js';
 import { showToast } from './components.js';
-import { setOptionsEnabled } from './options.js';
+import { setOptionsEnabled, syncConfigSections } from './options.js';
 import { renderAnalysis } from './tabs.js';
-import { isFolderMode, onFolderSelect, onFolderScan } from './batch.js';
+import { isFolderMode, onFolderSelect, onFolderScan, syncActionButtons } from './batch.js';
 
 /** Wire up the file picker and Analyze button. Called once on init. */
 export function initAnalyze() {
@@ -33,6 +34,10 @@ async function onSelectFile() {
     // A new file invalidates any prior analysis.
     document.getElementById('compress-btn').disabled = true;
     state.analysis = null;
+    // A file is now selected: reveal Analyze/Compress (hidden until now), and
+    // fall back to the no-analysis configuration sections.
+    syncActionButtons();
+    syncConfigSections();
   } catch (e) {
     showToast('Could not open file: ' + e, 'error');
   }

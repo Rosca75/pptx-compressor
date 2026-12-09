@@ -38,6 +38,19 @@ export const state = {
   /** Latest BatchProgressResult from GetBatchProgress (null before first batch run). */
   batchProgress: null,
 
+  /**
+   * Whether the right-hand Configuration panel is shown. Hidden by default;
+   * toggled by the sliders button in the top bar (see options.js). Not
+   * persisted between launches.
+   */
+  configVisible: false,
+
+  /**
+   * True while a compression run (single or batch) is in progress. Used to
+   * keep the Compress button hidden during a run (Cancel takes its place).
+   */
+  running: false,
+
   /** Interval timer ID for polling compression progress (null when idle). */
   pollTimer: null,
 

@@ -3,14 +3,23 @@
 // Given an AnalysisResult, builds one row per media part with: a lazy-loaded
 // thumbnail, the observed facts (format, dimensions, size, alpha, refs), the
 // proposed action, an estimated size, and a per-image override dropdown
-// (Auto / Skip / Remove). Column headers are click-to-sort.
+// (Compress / Skip / Remove). Column headers are click-to-sort.
+//
+// The visible label "Compress" maps to the wire value "auto" (no entry in
+// state.overrides), which is what CompressionOptions.PerImageOverrides in
+// types.go expects; only "skip" and "remove" are ever sent.
+//
+// Above the table, the bulk-action bar is always shown: quick actions when no
+// row is ticked, selection controls once one or more rows are ticked.
 
-import { formatBytes, formatDimensions, formatSavings, escapeHtml } from './helpers.js';
+import { formatBytes, formatDimensions, formatSavings, escapeHtml, actionLabel } from './helpers.js';
 import { apiGetImagePreview } from './api.js';
 import { state } from './state.js';
 
 // Local render/sort state (view-only; the source of truth stays in state.js).
 let currentMedia = [];
+// Total image bytes from the latest AnalysisResult (for the Images tab badge).
+let currentImageBytes = 0;
 let sortKey = null;
 let sortDir = 1; // 1 = ascending, -1 = descending
 
@@ -29,12 +38,17 @@ export function renderTable(result) {
 
   // Images only — video parts are shown in the Videos tab.
   currentMedia = ((result && result.media) || []).filter((m) => !m.isVideo);
+  currentImageBytes = (result && result.imageBytes) ||
+    currentMedia.reduce((n, m) => n + (m.bytes || 0), 0);
 
   // A fresh analysis clears any prior selection.
   selected.clear();
 
   const has = currentMedia.length > 0;
   if (table) table.style.display = has ? '' : 'none';
+  // The bulk-action bar is shown whenever the images table is.
+  const bar = document.getElementById('bulk-actions');
+  if (bar) bar.style.display = has ? '' : 'none';
 
   wireSortHeaders();
   wireBulkControls();
@@ -78,6 +92,29 @@ function drawRows() {
   tbody.innerHTML = rows.map(rowHtml).join('');
   wireRowControls(tbody);
   loadThumbnails(tbody, rows);
+  // Overrides change the projected saving, so keep the tab badge in step.
+  updateImagesTabMeta();
+}
+
+/**
+ * Write the Images tab badge: "<count> · <total size> · save ~<saving>".
+ * The saving honours the per-image overrides (Skip saves nothing, Remove
+ * saves the whole image), so this runs after every override change. Lives
+ * here rather than in tabs.js because tabs.js imports this module (calling
+ * back into tabs.js would create a circular import).
+ */
+export function updateImagesTabMeta() {
+  const el = document.getElementById('tab-meta-images');
+  if (!el) return;
+  if (!currentMedia.length) { el.textContent = 'none'; return; }
+  let potential = 0;
+  currentMedia.forEach((m) => {
+    const override = state.overrides[m.partName] || 'auto';
+    const save = (m.bytes || 0) - (effectiveEstimate(m, override) || 0);
+    if (save > 0) potential += save;
+  });
+  el.textContent = `${currentMedia.length} · ${formatBytes(currentImageBytes)}` +
+    (potential > 0 ? ` · save ~${formatBytes(potential)}` : '');
 }
 
 /** Comparison for the sort key; "pixels" is derived from width*height. */
@@ -107,13 +144,13 @@ function rowHtml(m) {
     <td>${escapeHtml(m.isVideo ? 'video' : m.format)}${crcBadge(m)}</td>
     <td class="num"${dimTitle(m)}>${formatDimensions(m.width, m.height)}</td>
     <td class="num">${formatBytes(m.bytes)}</td>
-    <td>${m.hasAlpha ? 'yes' : '—'}</td>
+    <td>${m.hasAlpha ? 'yes' : '-'}</td>
     <td>${usageCell(m)}</td>
-    <td><span class="${badgeClass(effAction)}">${escapeHtml(effAction)}</span></td>
+    <td><span class="${badgeClass(effAction)}">${escapeHtml(actionLabel(effAction))}</span></td>
     <td class="num">${formatBytes(effEst)} <small>${formatSavings(m.bytes, effEst)}</small></td>
     <td>
-      <select class="override-select" data-part="${escapeHtml(m.partName)}" title="Override how this single image is handled. Auto = let the app pick the best compression; Skip = keep this image exactly as it is; Remove = delete it from the file entirely.">
-        <option value="auto"${override === 'auto' ? ' selected' : ''}>Auto</option>
+      <select class="override-select" data-part="${escapeHtml(m.partName)}" title="Override how this single image is handled. Compress = let the app pick the best compression; Skip = keep this image exactly as it is; Remove = delete it from the file entirely.">
+        <option value="auto"${override === 'auto' ? ' selected' : ''}>Compress</option>
         <option value="skip"${override === 'skip' ? ' selected' : ''}>Skip</option>
         <option value="remove"${override === 'remove' ? ' selected' : ''}>Remove</option>
       </select>
@@ -134,7 +171,7 @@ function dimTitle(m) {
   const cm = (inches * 2.54).toFixed(1);
   const dpi = (state.options && state.options.displayTargetDpi) || 150;
   const px = Math.round(inches * dpi);
-  return ` title="Shown on slide at up to ${cm} cm — needs ~${px}px at ${dpi} DPI"`;
+  return ` title="Shown on slide at up to ${cm} cm; needs ~${px}px at ${dpi} DPI"`;
 }
 
 /**
@@ -167,7 +204,7 @@ function badgeClass(action) {
 function effectiveAction(m, override) {
   if (override === 'skip') return 'skip';
   if (override === 'remove') return 'remove';
-  return m.proposedAction || '—';
+  return m.proposedAction || '-';
 }
 
 /** The estimated size to display given a per-image override. */
@@ -183,11 +220,59 @@ function effectiveEstimate(m, override) {
  * backend (MediaInfo.usage); the reference count is kept in the tooltip.
  */
 function usageCell(m) {
+  // NOTE: the "Compress layout images only" quick action classifies images
+  // with isLayoutOnly() below, which reads the same MediaInfo fields.
   const usage = m.usage || (m.usedOnSlide ? 'slide' : 'unused');
   const unused = /^unused/.test(usage);
   const cls = 'usage-badge' + (unused ? ' unused' : (m.usedOnSlide ? ' on-slide' : ' off-slide'));
   const title = `${m.refCount || 0} relationship reference(s)`;
   return `<span class="${cls}" title="${escapeHtml(title)}">${escapeHtml(usage)}</span>`;
+}
+
+/**
+ * True when an image is placed on a layout and/or master but on NO slide.
+ * MediaInfo.usage is a comma-separated list of locations built by usageLabel()
+ * in analyzer.go, e.g. "slide 3, layout", "layout", "layout, master",
+ * "notes", "unused" or "unused (stale ref)". So: not usedOnSlide, and at least
+ * one location is exactly "layout" or "master" ("notes master" does not
+ * count, and unused images have no locations at all).
+ */
+function isLayoutOnly(m) {
+  if (m.usedOnSlide) return false;
+  const usage = m.usage || '';
+  if (/^unused/.test(usage)) return false;
+  return usage.split(',').map((t) => t.trim()).some((t) => t === 'layout' || t === 'master');
+}
+
+/** Set one image's override; "auto" (shown as Compress) is the default = no entry. */
+function setOverride(part, value) {
+  if (value === 'auto') delete state.overrides[part];
+  else state.overrides[part] = value;
+}
+
+/**
+ * Apply one of the quick actions from the bulk bar. Acts on image rows only
+ * (currentMedia never contains videos).
+ *   skip-all          every image -> Skip
+ *   compress-all      every image -> Compress (override removed)
+ *   skip-under-1mb    images < 1 MB (1048576 bytes) -> Skip; others unchanged
+ *   skip-under-500kb  images < 500 KB (512000 bytes) -> Skip; others unchanged
+ *   compress-layout   layout/master-only images -> Compress; others unchanged
+ * @param {string} kind - the button's data-quick value.
+ */
+function applyQuickAction(kind) {
+  currentMedia.forEach((m) => {
+    const bytes = m.bytes || 0;
+    switch (kind) {
+      case 'skip-all':         setOverride(m.partName, 'skip'); break;
+      case 'compress-all':     setOverride(m.partName, 'auto'); break;
+      case 'skip-under-1mb':   if (bytes < 1048576) setOverride(m.partName, 'skip'); break;
+      case 'skip-under-500kb': if (bytes < 512000) setOverride(m.partName, 'skip'); break;
+      case 'compress-layout':  if (isLayoutOnly(m)) setOverride(m.partName, 'auto'); break;
+      default: break;
+    }
+  });
+  drawRows(); // refresh action badges, estimates and the tab badge
 }
 
 /** Trim the ppt/media/ prefix for display; full name stays in the title attr. */
@@ -199,9 +284,7 @@ function shortName(part) {
 function wireRowControls(tbody) {
   tbody.querySelectorAll('.override-select').forEach((sel) => {
     sel.addEventListener('change', () => {
-      const part = sel.dataset.part;
-      if (sel.value === 'auto') delete state.overrides[part];
-      else state.overrides[part] = sel.value;
+      setOverride(sel.dataset.part, sel.value);
       drawRows(); // re-render so the action badge + estimate reflect the override
     });
   });
@@ -240,13 +323,17 @@ function wireBulkControls() {
     applyBtn.dataset.wired = '1';
     applyBtn.addEventListener('click', () => {
       const value = document.getElementById('bulk-override').value;
-      selected.forEach((part) => {
-        if (value === 'auto') delete state.overrides[part];
-        else state.overrides[part] = value;
-      });
+      selected.forEach((part) => setOverride(part, value));
       drawRows(); // reflect new action badges + estimates
     });
   }
+
+  // Quick-action buttons (shown when no row is ticked).
+  document.querySelectorAll('#bulk-quick [data-quick]').forEach((btn) => {
+    if (btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', () => applyQuickAction(btn.dataset.quick));
+  });
 
   const clearBtn = document.getElementById('bulk-clear');
   if (clearBtn && !clearBtn.dataset.wired) {
@@ -259,14 +346,21 @@ function wireBulkControls() {
   }
 }
 
-/** Show/hide the bulk bar and sync the count + "select all" checkbox state. */
+/**
+ * Switch the bulk bar between its two states and sync the count + "select
+ * all" checkbox. The bar itself stays visible (see renderTable); the two
+ * states share one grid cell, and the inactive one is visibility:hidden
+ * (class "inactive") so the bar keeps a constant height.
+ */
 function updateBulkBar() {
-  const bar = document.getElementById('bulk-actions');
+  const quick = document.getElementById('bulk-quick');
+  const sel = document.getElementById('bulk-selection');
   const count = document.getElementById('bulk-count');
   const selectAll = document.getElementById('select-all');
 
   const n = selected.size;
-  if (bar) bar.style.display = n > 0 ? '' : 'none';
+  if (quick) quick.classList.toggle('inactive', n > 0);
+  if (sel) sel.classList.toggle('inactive', n === 0);
   if (count) count.textContent = n + ' selected';
 
   if (selectAll) {

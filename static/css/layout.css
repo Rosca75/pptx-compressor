@@ -10,6 +10,16 @@
   height: 100vh;
 }
 
+/* Configuration panel hidden (the default; toggled from options.js): collapse
+   to a single column so the main area takes the full width. */
+.app-layout.config-hidden {
+  grid-template-areas:
+    "topbar"
+    "main";
+  grid-template-columns: 1fr;
+}
+.app-layout.config-hidden .options-panel { display: none; }
+
 /* ---------------------------------------------------------------------------
    Zone B — Top Bar
 --------------------------------------------------------------------------- */
@@ -22,11 +32,14 @@
   z-index: 2;
 }
 
+/* The row never wraps: wrapping would change the top bar's height whenever a
+   mode switch or a selection shows/hides an item (Include subfolders, the
+   Analyze/Compress buttons). The file field absorbs the width changes instead. */
 .topbar-row {
   display: flex;
   align-items: flex-end;
-  gap: var(--space-lg);
-  flex-wrap: wrap;
+  gap: var(--space-md);
+  flex-wrap: nowrap;
 }
 
 .topbar-logo {
@@ -41,12 +54,41 @@
 
 .topbar-field { display: flex; flex-direction: column; gap: var(--space-xs); }
 .topbar-field label { font-size: var(--font-size-small); color: var(--text-light); }
-.topbar-file { flex: 1; min-width: 280px; }
+.topbar-file { flex: 1; min-width: 0; }
+
+/* Narrow windows: keep only the logo icon so the path field keeps room. */
+@media (max-width: 1100px) {
+  .topbar-logo-text { display: none; }
+}
 
 .input-group { display: flex; gap: var(--space-sm); }
-.input-group input { flex: 1; }
+.input-group { align-items: center; }
+/* min-width: 0 lets the path input shrink so the inline "Include subfolders"
+   checkbox (Folder mode) fits without wrapping or growing the top bar. */
+.input-group input { flex: 1; min-width: 0; }
 
 .topbar-buttons { display: flex; align-items: center; gap: var(--space-sm); }
+
+/* Square icon-only button (config toggle in the top bar, close in the panel). */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-sm);
+}
+.icon-btn svg { width: 16px; height: 16px; }
+/* "Pressed" look while the configuration panel is open. */
+.icon-btn[aria-pressed="true"] { background: var(--primary); color: #fff; border-color: var(--primary); }
+/* Borderless variant used in the panel header. */
+.icon-btn-plain {
+  border: none;
+  background: transparent;
+  color: var(--text-light);
+  cursor: pointer;
+  border-radius: var(--radius);
+  padding: var(--space-xs);
+}
+.icon-btn-plain:hover { color: var(--primary); background: var(--bg-subtle); }
 
 /* Progress bar row */
 .progress-section { margin-top: var(--space-md); }
@@ -106,12 +148,28 @@
 }
 
 .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-weight: var(--font-weight-semi);
   font-size: 1rem;
   color: var(--primary);
   margin-bottom: var(--space-md);
   padding-bottom: var(--space-sm);
   border-bottom: 1px solid var(--border);
+}
+
+/* Configuration sections (General / Image / Video settings). */
+.config-section { margin-bottom: var(--space-md); }
+.config-section-title {
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-semi);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-light);
+  margin-bottom: var(--space-md);
+  padding-bottom: var(--space-xs);
+  border-bottom: 1px dashed var(--border);
 }
 
 .option-group {

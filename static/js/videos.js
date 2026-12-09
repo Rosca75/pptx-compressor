@@ -1,8 +1,9 @@
 // videos.js — Renders the list of video parts in the Videos tab.
 //
 // The video ACTIONS (remove / MP4 compression) are wired in options.js and live
-// in the #video-options block inside this tab; this module only lists the video
-// parts found so the user can see what those actions will affect.
+// in the Configuration panel's "Video compression settings" section (shown
+// while this tab is active); this module only lists the video parts found so
+// the user can see what those actions will affect.
 
 import { formatBytes, escapeHtml } from './helpers.js';
 

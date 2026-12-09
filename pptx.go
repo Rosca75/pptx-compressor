@@ -318,11 +318,11 @@ func (p *PptxFile) crcWarnings() []string {
 	for _, name := range p.CrcMismatches {
 		if strings.HasPrefix(name, mediaPrefix) {
 			out = append(out, fmt.Sprintf(
-				"%s: stored checksum is stale — the image is copied through unchanged (not recompressed).", name))
+				"%s: stored checksum is stale; the image is copied through unchanged (not recompressed).", name))
 			continue
 		}
 		out = append(out, fmt.Sprintf(
-			"%s: stored checksum is stale on a non-media part — its bytes are preserved as-is, but please check the output opens correctly.", name))
+			"%s: stored checksum is stale on a non-media part; its bytes are preserved as-is, but please check the output opens correctly.", name))
 	}
 	return out
 }

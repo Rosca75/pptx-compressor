@@ -4,7 +4,7 @@
 // before and after, the percentage saved, a per-image results table, any
 // errors, the output path, and an "open folder" action.
 
-import { formatBytes, formatSavings, escapeHtml } from './helpers.js';
+import { formatBytes, formatSavings, escapeHtml, actionLabel } from './helpers.js';
 import { apiOpenOutputFolder } from './api.js';
 
 /**
@@ -57,7 +57,7 @@ function resultsTable(results) {
     const shrank = after < before;
     return `<tr>
       <td class="part-name">${escapeHtml(String(r.partName || '').replace(/^ppt\/media\//, ''))}</td>
-      <td><span class="${badgeClass(r.action)}">${escapeHtml(r.action || '—')}</span></td>
+      <td><span class="${badgeClass(r.action)}">${escapeHtml(actionLabel(r.action) || '-')}</span></td>
       <td class="num">${formatBytes(before)}</td>
       <td class="num">${formatBytes(after)}</td>
       <td class="num ${shrank ? 'saved' : ''}">${formatSavings(before, after)}</td>

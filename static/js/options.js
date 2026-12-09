@@ -1,8 +1,13 @@
-// options.js — The compression options panel (Zone C).
+// options.js — The Configuration panel (Zone C).
 //
 // Reads the option controls into state.options so compress.js can build the
 // CompressionRequest. Controls start disabled in index.html and are enabled
-// once a file has been analysed. The preset selector seeds the fine-grained
+// once a file has been analysed.
+//
+// The panel is hidden by default and shown/hidden with the sliders button in
+// the top bar (or the x in the panel header); see setConfigVisible(). It has
+// three sections (General / Image / Video settings) and syncConfigSections()
+// shows the ones relevant to the active main-area tab. The preset selector seeds the fine-grained
 // controls; moving a slider or toggling a checkbox afterwards overrides the
 // preset (exactly like resolveOptions on the Go side).
 
@@ -50,6 +55,15 @@ function selectedOutputMode(radios) {
 /** Wire up the options panel. Called once on init. */
 export function initOptions() {
   const e = els();
+
+  // Show/hide the whole Configuration panel. Both the top-bar toggle and the
+  // close (x) button in the panel header flip state.configVisible.
+  const toggleBtn = document.getElementById('config-toggle');
+  if (toggleBtn) toggleBtn.addEventListener('click', () => setConfigVisible(!state.configVisible));
+  const closeBtn = document.getElementById('config-close');
+  if (closeBtn) closeBtn.addEventListener('click', () => setConfigVisible(false));
+  setConfigVisible(state.configVisible); // apply the initial (hidden) state
+  syncConfigSections();
 
   // Live-update the quality label as the slider moves.
   if (e.quality && e.qualityValue) {
@@ -120,15 +134,57 @@ export function initOptions() {
 }
 
 /**
+ * Show or hide the Configuration panel and update the toggle button's tooltip
+ * and pressed state. When hidden, the .config-hidden class on the layout grid
+ * (see layout.css) gives the main area the full window width.
+ * @param {boolean} visible
+ */
+export function setConfigVisible(visible) {
+  state.configVisible = !!visible;
+  const layout = document.getElementById('app-layout');
+  if (layout) layout.classList.toggle('config-hidden', !state.configVisible);
+  const btn = document.getElementById('config-toggle');
+  if (btn) {
+    btn.title = state.configVisible ? 'Hide configuration' : 'Show configuration';
+    btn.setAttribute('aria-pressed', state.configVisible ? 'true' : 'false');
+  }
+}
+
+/**
+ * Show only the Configuration sections that matter for what is on screen:
+ *   - Folder mode, or no analysis yet -> General + Image settings (a batch run
+ *     uses the image settings for every deck).
+ *   - Images tab -> General + Image settings
+ *   - Videos tab -> General + Video settings
+ *   - Fonts tab  -> General only (fonts are chosen in the Fonts tab itself)
+ * Called whenever the mode, the analysis or the active tab changes. Hidden
+ * sections keep their values; only their visibility changes.
+ */
+export function syncConfigSections() {
+  let tab = 'images';
+  if (state.mode !== 'folder' && state.analysis) tab = state.activeTab || 'images';
+
+  const show = (id, on) => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = on ? '' : 'none';
+  };
+  show('config-general', true);
+  show('config-images', tab === 'images');
+  show('config-videos', tab === 'videos');
+}
+
+/**
  * Show or hide the Videos option group based on the latest analysis.
  * Called by analyze.js after each successful analysis (and AFTER
  * setOptionsEnabled, which blanket-enables every panel control).
  *
- * The video controls live in the Videos tab (main area), which is only
- * reachable when the deck has videos, so this just resets stale state when
- * there are none and, when there are, enables the controls and gates the MP4
- * compression select on ffmpeg being installed (removal works without it).
- * @param {Object} analysis - AnalysisResult { videoCount, ffmpegAvailable }.
+ * The video controls live in the panel's "Video compression settings"
+ * section, which is only shown while the Videos tab is active (and that tab is
+ * only reachable when the deck has videos). This resets stale state when there
+ * are no videos (pass null to reset, e.g. on a mode switch) and, when there
+ * are, enables the controls and gates the MP4 compression select on ffmpeg
+ * being installed (removal works without it).
+ * @param {Object|null} analysis - AnalysisResult { videoCount, ffmpegAvailable }.
  */
 export function updateVideoOptions(analysis) {
   const e = els();
@@ -140,13 +196,14 @@ export function updateVideoOptions(analysis) {
     if (e.removeVideos) { e.removeVideos.checked = false; e.removeVideos.disabled = true; }
     if (e.videoCompression) { e.videoCompression.value = 'none'; e.videoCompression.disabled = true; }
     if (e.removeVideosWarning) e.removeVideosWarning.style.display = 'none';
+    if (e.ffmpegWarning) e.ffmpegWarning.style.display = 'none';
     state.options.removeVideos = false;
     state.options.videoCompression = 'none';
     return;
   }
 
-  // Video controls sit outside the options panel, so enable them here (the
-  // panel's blanket enable does not reach them).
+  // setOptionsEnabled() deliberately skips the video controls (they depend on
+  // the deck having videos), so enable them here.
   if (e.removeVideos) e.removeVideos.disabled = false;
   if (e.ffmpegWarning) e.ffmpegWarning.style.display = state.ffmpegAvailable ? 'none' : '';
   syncVideoCompressionEnabled();
@@ -202,7 +259,13 @@ function applyPreset(name) {
  */
 export function setOptionsEnabled(enabled) {
   document.querySelectorAll('.options-panel input, .options-panel select')
-    .forEach((el) => { el.disabled = !enabled; });
+    .forEach((el) => {
+      // The video controls are enabled only by updateVideoOptions() (they need
+      // the analysed deck to actually contain videos), so the blanket ENABLE
+      // skips them. Disabling still covers them.
+      if (enabled && el.closest('#video-options')) return;
+      el.disabled = !enabled;
+    });
   // The DPI select stays disabled until "Resize to on-slide size" is ticked,
   // even after the blanket enable above.
   if (enabled) syncDisplayDpiEnabled();
