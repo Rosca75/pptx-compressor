@@ -120,6 +120,143 @@ func TestEstimateVideoActions(t *testing.T) {
 	}
 }
 
+// TestDecidePerVideoOverride checks the per-video choices from the Videos tab,
+// which travel in PerImageOverrides: "remove" must use the placeholder-MP4
+// path (never the 1x1 image removal), "skip" must beat the global options, and
+// a video with no entry must follow the global options.
+func TestDecidePerVideoOverride(t *testing.T) {
+	mp4 := MediaInfo{PartName: "ppt/media/media1.mp4", Format: fmtMedia, Bytes: 5 << 20, IsVideo: true, IsMp4: true}
+	wmv := MediaInfo{PartName: "ppt/media/media2.wmv", Format: fmtUnknown, Bytes: 5 << 20, IsVideo: true}
+
+	// "remove" on a video → placeholder MP4, for MP4 and non-MP4 alike, and
+	// even when the global options would compress it.
+	for _, m := range []MediaInfo{mp4, wmv} {
+		opts := CompressionOptions{Preset: "balanced", VideoCompression: "light",
+			PerImageOverrides: map[string]string{m.PartName: "remove"}}
+		if a := DecideAction(m, opts); a.Kind != actRemoveVideo {
+			t.Fatalf("%s remove override → got %+v, want remove-video", m.PartName, a)
+		}
+	}
+
+	// "skip" on a video beats the global "Remove videos".
+	opts := CompressionOptions{Preset: "balanced", RemoveVideos: true,
+		PerImageOverrides: map[string]string{mp4.PartName: "skip"}}
+	if a := DecideAction(mp4, opts); a.Kind != actSkip {
+		t.Fatalf("skip override with RemoveVideos → got %+v, want skip", a)
+	}
+	// ...while a video WITHOUT an override still follows the global option.
+	if a := DecideAction(wmv, opts); a.Kind != actRemoveVideo {
+		t.Fatalf("no override with RemoveVideos → got %+v, want remove-video", a)
+	}
+	// No override + compression level → compress-video (MP4 only).
+	opts = CompressionOptions{Preset: "balanced", VideoCompression: "balanced",
+		PerImageOverrides: map[string]string{"ppt/media/other.png": "remove"}}
+	if a := DecideAction(mp4, opts); a.Kind != actCompressVideo || a.VideoLevel != "balanced" {
+		t.Fatalf("no override + level → got %+v, want compress-video/balanced", a)
+	}
+
+	// An image "remove" override still uses the 1x1 image path.
+	img := MediaInfo{PartName: "ppt/media/i.png", Format: fmtPNG, Bytes: 1 << 20, Width: 100, Height: 100}
+	opts = CompressionOptions{Preset: "balanced", PerImageOverrides: map[string]string{img.PartName: "remove"}}
+	if a := DecideAction(img, opts); a.Kind != actRemove {
+		t.Fatalf("image remove override → got %+v, want remove", a)
+	}
+}
+
+// TestTransformPartPerVideoRemove makes sure the per-video "remove" really
+// writes the placeholder MP4 and reports it as remove-video, even for a video
+// whose extension has no 1x1 image placeholder (e.g. .wmv).
+func TestTransformPartPerVideoRemove(t *testing.T) {
+	data := append([]byte("WMV-ish-bytes"), make([]byte, 1<<20)...)
+	e := &zipEntry{name: "ppt/media/media2.wmv", data: data}
+	m := MediaInfo{PartName: e.name, Format: fmtUnknown, Bytes: int64(len(data)), IsVideo: true}
+
+	opts := CompressionOptions{Preset: "balanced", PerImageOverrides: map[string]string{e.name: "remove"}}
+	r := transformPart(context.Background(), e, m, opts)
+	if r.action != actRemoveVideo {
+		t.Fatalf("action = %q, want %q", r.action, actRemoveVideo)
+	}
+	if len(r.newData) != len(placeholderMP4()) {
+		t.Fatalf("new size = %d, want placeholder size %d", len(r.newData), len(placeholderMP4()))
+	}
+	if r.newName != r.oldName {
+		t.Fatalf("per-video remove must not rename the part (%q → %q)", r.oldName, r.newName)
+	}
+}
+
+// TestEstimatePerVideoOverride mirrors TestDecidePerVideoOverride for the
+// analyzer's dry-run estimate.
+func TestEstimatePerVideoOverride(t *testing.T) {
+	m := MediaInfo{PartName: "ppt/media/media1.mp4", Format: fmtMedia, Bytes: 10 << 20, IsVideo: true, IsMp4: true}
+	ph := int64(len(placeholderMP4()))
+
+	// remove → placeholder size (not 0 like an image removal).
+	opts := resolveOptions(CompressionOptions{Preset: "balanced",
+		PerImageOverrides: map[string]string{m.PartName: "remove"}})
+	if act, est := estimateAction(m, opts); act != actRemoveVideo || est != ph {
+		t.Fatalf("remove override estimate → %q/%d, want %q/%d", act, est, actRemoveVideo, ph)
+	}
+	// skip beats RemoveVideos.
+	opts = resolveOptions(CompressionOptions{Preset: "balanced", RemoveVideos: true,
+		PerImageOverrides: map[string]string{m.PartName: "skip"}})
+	if act, est := estimateAction(m, opts); act != actSkip || est != m.Bytes {
+		t.Fatalf("skip override estimate → %q/%d", act, est)
+	}
+	// No override follows the globals.
+	opts = resolveOptions(CompressionOptions{Preset: "balanced", RemoveVideos: true})
+	if act, est := estimateAction(m, opts); act != actRemoveVideo || est != ph {
+		t.Fatalf("no-override estimate → %q/%d", act, est)
+	}
+	// A video smaller than the placeholder is never "removed" (never enlarge).
+	tiny := MediaInfo{PartName: "ppt/media/t.mp4", Format: fmtMedia, Bytes: 100, IsVideo: true, IsMp4: true}
+	opts = resolveOptions(CompressionOptions{Preset: "balanced",
+		PerImageOverrides: map[string]string{tiny.PartName: "remove"}})
+	if act, est := estimateAction(tiny, opts); act != actSkip || est != tiny.Bytes {
+		t.Fatalf("tiny remove estimate → %q/%d, want skip", act, est)
+	}
+}
+
+// TestVideoEstimates checks the per-handling estimate map the Videos tab uses.
+func TestVideoEstimates(t *testing.T) {
+	opts := resolveOptions(CompressionOptions{Preset: "balanced"})
+	ph := int64(len(placeholderMP4()))
+
+	mp4 := MediaInfo{PartName: "ppt/media/media1.mp4", Format: fmtMedia, Bytes: 10 << 20, IsVideo: true, IsMp4: true}
+	ve := videoEstimates(mp4, opts)
+	if ve["remove"] != ph || ve["removeAll"] != ph {
+		t.Fatalf("mp4 remove estimates = %v, want placeholder size %d", ve, ph)
+	}
+	for name := range videoLevels {
+		if est, ok := ve[name]; !ok || est <= 0 || est >= mp4.Bytes {
+			t.Fatalf("mp4 level %q estimate = %d (present=%v)", name, est, ok)
+		}
+	}
+
+	// A non-MP4 video can be removed but has no compression estimates.
+	wmv := MediaInfo{PartName: "ppt/media/media2.wmv", Format: fmtUnknown, Bytes: 10 << 20, IsVideo: true}
+	ve = videoEstimates(wmv, opts)
+	if _, ok := ve["remove"]; !ok {
+		t.Fatalf("wmv should have a remove estimate: %v", ve)
+	}
+	for name := range videoLevels {
+		if _, ok := ve[name]; ok {
+			t.Fatalf("wmv must not have a %q compression estimate: %v", name, ve)
+		}
+	}
+
+	// A stale-checksum video is never touched by the global options, but the
+	// explicit per-video Remove still applies (same rule as images).
+	crc := mp4
+	crc.CrcMismatch = true
+	ve = videoEstimates(crc, opts)
+	if _, ok := ve["removeAll"]; ok {
+		t.Fatalf("crc-mismatch video must not have a removeAll estimate: %v", ve)
+	}
+	if _, ok := ve["remove"]; !ok {
+		t.Fatalf("crc-mismatch video should still have a remove estimate: %v", ve)
+	}
+}
+
 // TestPipelineRemoveVideos runs the full pipeline on a deck containing a large
 // fake MP4 and checks the "remove videos" option swaps it for the placeholder.
 // No ffmpeg is required for removal.
@@ -161,6 +298,50 @@ func TestPipelineRemoveVideos(t *testing.T) {
 	}
 	if len(e.data) != len(placeholderMP4()) {
 		t.Errorf("output part size = %d, want %d", len(e.data), len(placeholderMP4()))
+	}
+}
+
+// TestPipelinePerVideoOverrides runs the full pipeline with the global
+// "Remove videos" on, one video set to Skip and one set to Remove, and checks
+// each ends up as chosen in the report and in the written output.
+func TestPipelinePerVideoOverrides(t *testing.T) {
+	v1 := append(mp4Header("isom"), make([]byte, 1<<20)...)
+	v2 := append(mp4Header("isom"), make([]byte, 1<<20)...)
+	path := buildDeck(t, []mediaSpec{
+		{name: "ppt/media/media1.mp4", data: v1, referenced: true},
+		{name: "ppt/media/media2.mp4", data: v2, referenced: true},
+	})
+
+	prog := runSync(t, path, CompressionOptions{Preset: "balanced", RemoveVideos: true,
+		PerImageOverrides: map[string]string{
+			"ppt/media/media1.mp4": "skip",
+			"ppt/media/media2.mp4": "remove",
+		}})
+	if prog.State != "done" {
+		t.Fatalf("state = %q, errors = %v", prog.State, prog.Errors)
+	}
+	for _, r := range prog.Results {
+		switch r.PartName {
+		case "ppt/media/media1.mp4":
+			if r.Action != actSkip {
+				t.Errorf("media1 action = %q, want skip", r.Action)
+			}
+		case "ppt/media/media2.mp4":
+			if r.Action != actRemoveVideo {
+				t.Errorf("media2 action = %q, want %q", r.Action, actRemoveVideo)
+			}
+		}
+	}
+
+	out, err := OpenPptx(prog.OutputPath)
+	if err != nil {
+		t.Fatalf("open output: %v", err)
+	}
+	if e := out.entry("ppt/media/media1.mp4"); e == nil || len(e.data) != len(v1) {
+		t.Error("skipped video must be copied through unchanged")
+	}
+	if e := out.entry("ppt/media/media2.mp4"); e == nil || len(e.data) != len(placeholderMP4()) {
+		t.Error("removed video must be the placeholder MP4")
 	}
 }
 

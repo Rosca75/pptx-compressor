@@ -67,6 +67,8 @@ export const state = {
   /**
    * Per-image action overrides keyed by part name, e.g.
    * { "ppt/media/image3.png": "skip" }. Sent as options.perImageOverrides.
+   * Also holds the per-video choices from the Videos tab (same map, keyed by
+   * the video's part name), e.g. { "ppt/media/media1.mp4": "remove" }.
    */
   overrides: {},
 

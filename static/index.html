@@ -136,7 +136,7 @@
             <span class="tab-meta" id="tab-meta-images">-</span>
           </button>
           <button class="tab-btn" data-tab="videos" id="tab-btn-videos"
-                  title="Videos are often the biggest single chunk of a deck. They can be replaced with a tiny placeholder or recompressed with ffmpeg (see the configuration panel). Shows the video count and their total size.">
+                  title="Videos are often the biggest single chunk of a deck. They can be replaced with a tiny placeholder or recompressed with ffmpeg: the configuration panel sets the default, and each video can be set to Compress, Skip or Remove. Shows the video count, their total size and the estimated saving.">
             <span class="tab-name">Videos</span>
             <span class="tab-meta" id="tab-meta-videos">-</span>
           </button>
@@ -207,18 +207,53 @@
           </table>
         </div>
 
-        <!-- Videos panel: the list of video parts found. The video controls
-             (remove / MP4 compression) live in the configuration panel's
-             "Video compression settings" section, shown while this tab is
-             active. -->
+        <!-- Videos panel: one row per video part with a per-video choice
+             (Compress / Skip / Remove), mirroring the Images panel. The
+             configuration panel's "Video compression settings" section
+             (remove / MP4 compression) is the default that "Compress"
+             follows. Wired in videos.js. -->
         <div class="tab-panel" id="panel-videos" style="display:none">
+          <!-- Bulk-action bar for videos: same two stacked states as the
+               images bar (quick actions / selection controls). -->
+          <div class="bulk-actions" id="video-bulk-actions" style="display:none">
+            <div class="bulk-state" id="video-bulk-quick">
+              <span class="bulk-label">Quick actions</span>
+              <button class="btn btn-outline btn-sm" data-video-quick="skip-all"
+                      title="Set every video to Skip (kept exactly as it is).">Skip all</button>
+              <button class="btn btn-outline btn-sm" data-video-quick="compress-all"
+                      title="Set every video back to Compress (the default): each video follows the video settings in the Configuration panel.">Compress all</button>
+              <button class="btn btn-outline btn-sm" data-video-quick="remove-all"
+                      title="Set every video to Remove: each one is replaced with a tiny placeholder and can no longer be played.">Remove all</button>
+            </div>
+            <div class="bulk-state inactive" id="video-bulk-selection">
+              <span class="bulk-count" id="video-bulk-count">0 selected</span>
+              <label class="bulk-field"
+                     title="Set the same handling on every ticked video. Compress = follow the video settings in the Configuration panel; Skip = keep the video as it is; Remove = replace it with a tiny placeholder.">
+                Set override
+                <select id="video-bulk-override">
+                  <option value="auto">Compress</option>
+                  <option value="skip">Skip</option>
+                  <option value="remove">Remove</option>
+                </select>
+              </label>
+              <button class="btn btn-primary btn-sm" id="video-bulk-apply"
+                      title="Apply the chosen handling to all ticked videos.">Apply to selected</button>
+              <button class="btn btn-outline btn-sm" id="video-bulk-clear"
+                      title="Untick every video.">Clear selection</button>
+            </div>
+          </div>
+
           <table class="media-table" id="videos-table" style="display:none">
             <thead>
               <tr>
-                <th>Part</th>
-                <th>Format</th>
-                <th class="num">Size</th>
-                <th>Usage</th>
+                <th class="select-col"><input type="checkbox" id="videos-select-all" title="Tick every video, so you can set one handling for all of them at once."></th>
+                <th title="The video's internal name inside the .pptx archive.">Part</th>
+                <th title="The video's container format. Only MP4 videos can be compressed; any video can be removed.">Format</th>
+                <th class="num" title="How much space this video takes up in the file today.">Size</th>
+                <th title="Where the video is used: on a slide, only on a layout/master, or nowhere.">Usage</th>
+                <th title="What the app will do to this video with its current choice and the video settings in the Configuration panel.">Proposed action</th>
+                <th class="num" title="The estimated size of this video afterwards, and the saving versus today.">Est. size</th>
+                <th title="Override the decision for this one video. Compress = follow the Configuration panel; Skip = keep it unchanged; Remove = replace it with a tiny placeholder.">Override</th>
               </tr>
             </thead>
             <tbody id="videos-tbody"></tbody>

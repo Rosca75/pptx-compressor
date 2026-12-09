@@ -319,6 +319,13 @@ func AnalyzeMedia(p *PptxFile, opts CompressionOptions) []MediaInfo {
 
 		// Proposed action + estimate.
 		info.ProposedAction, info.EstimatedBytes = estimateAction(info, opts)
+
+		// Videos also get one estimate per possible video handling, so the
+		// Videos tab can follow the panel's video settings (which the user may
+		// change after analysis) without asking the backend again.
+		if info.IsVideo {
+			info.VideoEstimates = videoEstimates(info, opts)
+		}
 		out = append(out, info)
 	}
 	return out
@@ -388,14 +395,31 @@ func isUnusedUsage(usage string) bool {
 //   - The never-larger guarantee is reflected: an estimate is capped at the
 //     original size, and if it would not shrink we report "kept".
 func estimateAction(m MediaInfo, opts CompressionOptions) (string, int64) {
-	// Per-image override wins outright.
+	// Per-image override wins outright. The same map carries the per-video
+	// choices from the Videos tab; this mirrors DecideAction in codec.go.
 	if ov, ok := opts.PerImageOverrides[m.PartName]; ok {
 		switch strings.ToLower(ov) {
 		case "skip":
 			return actSkip, m.Bytes
 		case "remove":
+			if m.IsVideo {
+				// A removed video becomes the ~2 KB placeholder MP4 (not zero
+				// bytes). transformPart keeps the original when the placeholder
+				// would not be smaller, so the estimate says "skip" then too.
+				ph := int64(len(placeholderMP4()))
+				if ph >= m.Bytes {
+					return actSkip, m.Bytes
+				}
+				return actRemoveVideo, ph
+			}
 			return actRemove, 0
 		}
+	}
+
+	// A part whose stored ZIP checksum is stale is always copied through
+	// unchanged (see DecideAction), so the estimate must say "skip" as well.
+	if m.CrcMismatch {
+		return actSkip, m.Bytes
 	}
 
 	// Below the minimum size we never touch the image.
@@ -472,6 +496,45 @@ func estimateAction(m MediaInfo, opts CompressionOptions) (string, int64) {
 		return actKept, m.Bytes
 	}
 	return action, est
+}
+
+// videoEstimates predicts the size of one video part under each handling the
+// UI can choose, by re-running estimateAction with that handling switched on.
+// The result fills MediaInfo.VideoEstimates (see types.go for the keys). A key
+// is left out when that handling would leave the video unchanged, e.g. a
+// compression level on a non-MP4 video, or a video below the minimum size, so
+// the frontend can show "skip"/"kept" for it instead.
+func videoEstimates(m MediaInfo, opts CompressionOptions) map[string]int64 {
+	out := map[string]int64{}
+
+	// Per-video "Remove" from the Videos tab (the override path, which ignores
+	// the minimum size just like the image overrides do).
+	o := opts
+	o.PerImageOverrides = map[string]string{m.PartName: "remove"}
+	if act, est := estimateAction(m, o); act == actRemoveVideo {
+		out["remove"] = est
+	}
+
+	// The panel's "Remove videos" checkbox (the global path).
+	o = opts
+	o.PerImageOverrides = nil
+	o.RemoveVideos = true
+	if act, est := estimateAction(m, o); act == actRemoveVideo {
+		out["removeAll"] = est
+	}
+
+	// Each MP4 compression level offered by the panel. Ranging over a Go map
+	// visits keys in random order, which is fine: every level is independent.
+	for name := range videoLevels {
+		o = opts
+		o.PerImageOverrides = nil
+		o.RemoveVideos = false
+		o.VideoCompression = name
+		if act, est := estimateAction(m, o); act == actCompressVideo {
+			out[name] = est
+		}
+	}
+	return out
 }
 
 // downscaledPixels returns the pixel count after capping the longest edge at
