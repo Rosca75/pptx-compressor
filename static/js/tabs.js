@@ -10,7 +10,7 @@
 import { state } from './state.js';
 import { formatBytes, escapeHtml } from './helpers.js';
 import { renderTable, updateImagesTabMeta } from './table.js';
-import { renderVideos } from './videos.js';
+import { renderVideos, updateVideosTabMeta } from './videos.js';
 import { renderFonts } from './fonts.js';
 import { updateVideoOptions, syncConfigSections } from './options.js';
 
@@ -45,17 +45,17 @@ export function renderAnalysis(analysis) {
   renderWarnings(analysis);
   renderComposition(analysis);
   renderTable(analysis);       // Images tab
-  renderVideos(analysis);      // Videos tab (list)
-  updateVideoOptions(analysis); // Videos tab (controls)
+  // Video controls first: they set state.ffmpegAvailable, which the Videos
+  // tab's "Proposed action" column reads.
+  updateVideoOptions(analysis); // Configuration panel video controls
+  renderVideos(analysis);      // Videos tab (per-video choices)
   renderFonts(analysis);       // Fonts tab
 
-  // Per-tab size + potential badges. The Images badge is owned by table.js
-  // because its "save ~X" figure depends on the per-image overrides and must
-  // be refreshed whenever they change.
+  // Per-tab size + potential badges. The Images and Videos badges are owned
+  // by table.js / videos.js because their "save ~X" figures depend on the
+  // per-part overrides and must be refreshed whenever they change.
   updateImagesTabMeta();
-  setTabMeta('videos', cats.videos.count > 0
-    ? `${cats.videos.count} · ${formatBytes(cats.videos.bytes)}`
-    : 'none');
+  updateVideosTabMeta();
   setTabMeta('fonts', cats.fonts.count > 0
     ? `${cats.fonts.count} · ${formatBytes(cats.fonts.bytes)} removable`
     : 'none');

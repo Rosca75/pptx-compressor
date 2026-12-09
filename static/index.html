@@ -15,8 +15,9 @@
 
 <!-- 3-zone grid: top bar, main analysis area, right-hand configuration panel.
      The "config-hidden" class (toggled by options.js from
-     state.configVisible) collapses the grid to two zones so the main area
-     takes the full width. Hidden by default. -->
+     state.configVisible) shrinks the panel column to zero width (with a short
+     slide transition) so the main area takes the full width. Hidden by
+     default; opened from the edge bar on the right (#config-edge). -->
 <div class="app-layout config-hidden" id="app-layout">
 
   <!-- ===================================================================== -->
@@ -75,12 +76,6 @@
           <i data-feather="x-circle"></i> Cancel
         </button>
       </div>
-
-      <!-- Show / hide the configuration panel (wired in options.js). -->
-      <button type="button" class="btn btn-outline icon-btn" id="config-toggle"
-              title="Show configuration" aria-pressed="false">
-        <i data-feather="sliders"></i>
-      </button>
     </div>
 
     <!-- Progress bar (visible during a compression run) -->
@@ -141,7 +136,7 @@
             <span class="tab-meta" id="tab-meta-images">-</span>
           </button>
           <button class="tab-btn" data-tab="videos" id="tab-btn-videos"
-                  title="Videos are often the biggest single chunk of a deck. They can be replaced with a tiny placeholder or recompressed with ffmpeg (see the configuration panel). Shows the video count and their total size.">
+                  title="Videos are often the biggest single chunk of a deck. They can be replaced with a tiny placeholder or recompressed with ffmpeg: the configuration panel sets the default, and each video can be set to Compress, Skip or Remove. Shows the video count, their total size and the estimated saving.">
             <span class="tab-name">Videos</span>
             <span class="tab-meta" id="tab-meta-videos">-</span>
           </button>
@@ -212,18 +207,53 @@
           </table>
         </div>
 
-        <!-- Videos panel: the list of video parts found. The video controls
-             (remove / MP4 compression) live in the configuration panel's
-             "Video compression settings" section, shown while this tab is
-             active. -->
+        <!-- Videos panel: one row per video part with a per-video choice
+             (Compress / Skip / Remove), mirroring the Images panel. The
+             configuration panel's "Video compression settings" section
+             (remove / MP4 compression) is the default that "Compress"
+             follows. Wired in videos.js. -->
         <div class="tab-panel" id="panel-videos" style="display:none">
+          <!-- Bulk-action bar for videos: same two stacked states as the
+               images bar (quick actions / selection controls). -->
+          <div class="bulk-actions" id="video-bulk-actions" style="display:none">
+            <div class="bulk-state" id="video-bulk-quick">
+              <span class="bulk-label">Quick actions</span>
+              <button class="btn btn-outline btn-sm" data-video-quick="skip-all"
+                      title="Set every video to Skip (kept exactly as it is).">Skip all</button>
+              <button class="btn btn-outline btn-sm" data-video-quick="compress-all"
+                      title="Set every video back to Compress (the default): each video follows the video settings in the Configuration panel.">Compress all</button>
+              <button class="btn btn-outline btn-sm" data-video-quick="remove-all"
+                      title="Set every video to Remove: each one is replaced with a tiny placeholder and can no longer be played.">Remove all</button>
+            </div>
+            <div class="bulk-state inactive" id="video-bulk-selection">
+              <span class="bulk-count" id="video-bulk-count">0 selected</span>
+              <label class="bulk-field"
+                     title="Set the same handling on every ticked video. Compress = follow the video settings in the Configuration panel; Skip = keep the video as it is; Remove = replace it with a tiny placeholder.">
+                Set override
+                <select id="video-bulk-override">
+                  <option value="auto">Compress</option>
+                  <option value="skip">Skip</option>
+                  <option value="remove">Remove</option>
+                </select>
+              </label>
+              <button class="btn btn-primary btn-sm" id="video-bulk-apply"
+                      title="Apply the chosen handling to all ticked videos.">Apply to selected</button>
+              <button class="btn btn-outline btn-sm" id="video-bulk-clear"
+                      title="Untick every video.">Clear selection</button>
+            </div>
+          </div>
+
           <table class="media-table" id="videos-table" style="display:none">
             <thead>
               <tr>
-                <th>Part</th>
-                <th>Format</th>
-                <th class="num">Size</th>
-                <th>Usage</th>
+                <th class="select-col"><input type="checkbox" id="videos-select-all" title="Tick every video, so you can set one handling for all of them at once."></th>
+                <th title="The video's internal name inside the .pptx archive.">Part</th>
+                <th title="The video's container format. Only MP4 videos can be compressed; any video can be removed.">Format</th>
+                <th class="num" title="How much space this video takes up in the file today.">Size</th>
+                <th title="Where the video is used: on a slide, only on a layout/master, or nowhere.">Usage</th>
+                <th title="What the app will do to this video with its current choice and the video settings in the Configuration panel.">Proposed action</th>
+                <th class="num" title="The estimated size of this video afterwards, and the saving versus today.">Est. size</th>
+                <th title="Override the decision for this one video. Compress = follow the Configuration panel; Skip = keep it unchanged; Remove = replace it with a tiny placeholder.">Override</th>
               </tr>
             </thead>
             <tbody id="videos-tbody"></tbody>
@@ -290,6 +320,21 @@
   <!--   Fonts tab  -> General only                                          -->
   <!-- Element IDs are unchanged so the options.js wiring keeps working.     -->
   <!-- ===================================================================== -->
+  <!-- Edge bar ("window blind"): shows / hides the Configuration panel.
+       Sits in the main grid cell, against its right edge, so it follows the
+       panel's left edge when the panel is open. Nearly invisible until the
+       mouse comes close to the right border (options.js adds .edge-near).
+       The two icon sets are swapped in CSS from aria-expanded. -->
+  <button type="button" class="config-edge" id="config-edge"
+          aria-controls="options-panel" aria-expanded="false"
+          title="Show configuration" aria-label="Show configuration">
+    <span class="config-edge-handle" aria-hidden="true">
+      <i data-feather="sliders" class="config-edge-sliders"></i>
+      <span class="config-edge-icon-open"><i data-feather="chevron-left"></i></span>
+      <span class="config-edge-icon-close"><i data-feather="chevron-right"></i></span>
+    </span>
+  </button>
+
   <div class="options-panel" id="options-panel">
     <div class="panel-header">
       <span>Configuration</span>
@@ -301,7 +346,15 @@
 
     <!-- ================= Section: General settings ================= -->
     <section class="config-section" id="config-general">
-      <div class="config-section-title">General settings</div>
+      <h3 class="config-section-heading">
+        <button type="button" class="config-section-toggle" id="config-general-toggle"
+                data-section="general" aria-expanded="false" aria-controls="config-general-body">
+          <span>General settings</span>
+          <i data-feather="chevron-down" class="config-section-chevron"></i>
+        </button>
+      </h3>
+      <!-- Collapsed by default (hidden); options.js toggles it. -->
+      <div class="config-section-body" id="config-general-body" hidden>
 
       <!-- Group: output file — new copy vs replace the original -->
       <div class="option-group">
@@ -336,12 +389,20 @@
           Remove unused media parts
         </label>
       </div>
+      </div>
     </section>
 
     <!-- ============ Section: Image compression settings ============ -->
     <section class="config-section" id="config-images">
-      <div class="config-section-title"
-           title="Per-image Compress/Skip/Remove overrides are set from the Images table. Tick several rows to apply one override to all of them.">Image compression settings</div>
+      <h3 class="config-section-heading">
+        <button type="button" class="config-section-toggle" id="config-images-toggle"
+                data-section="images" aria-expanded="false" aria-controls="config-images-body" title="Per-image Compress/Skip/Remove overrides are set from the Images table. Tick several rows to apply one override to all of them.">
+          <span>Image compression settings</span>
+          <i data-feather="chevron-down" class="config-section-chevron"></i>
+        </button>
+      </h3>
+      <!-- Collapsed by default (hidden); options.js toggles it. -->
+      <div class="config-section-body" id="config-images-body" hidden>
 
       <!-- Group: preset (only seeds the image settings below) -->
       <div class="option-group"
@@ -412,12 +473,13 @@
         <label class="checkbox-label"
                title="Save images as WebP, usually smaller than both JPEG and PNG. Off by default because only PowerPoint in Microsoft 365 version 2402 or later can open WebP images.">
           <input type="checkbox" id="opt-use-webp" disabled>
-          Output WebP (Microsoft 365 2402+ only)
+          Output WebP (M365 2402+ only)
         </label>
         <p class="option-warning" id="webp-warning" style="display:none">
           <i data-feather="alert-triangle"></i>
           Older PowerPoint versions cannot display WebP images.
         </p>
+      </div>
       </div>
     </section>
 
@@ -426,7 +488,15 @@
          options.js (updateVideoOptions); they stay disabled when the deck has
          no videos, and MP4 compression also needs ffmpeg. -->
     <section class="config-section" id="config-videos" style="display:none">
-      <div class="config-section-title">Video compression settings</div>
+      <h3 class="config-section-heading">
+        <button type="button" class="config-section-toggle" id="config-videos-toggle"
+                data-section="videos" aria-expanded="false" aria-controls="config-videos-body">
+          <span>Video compression settings</span>
+          <i data-feather="chevron-down" class="config-section-chevron"></i>
+        </button>
+      </h3>
+      <!-- Collapsed by default (hidden); options.js toggles it. -->
+      <div class="config-section-body" id="config-videos-body" hidden>
       <div class="option-group" id="video-options">
         <label class="checkbox-label"
                title="Strip out the video files and drop in a tiny placeholder instead. The largest possible saving on video-heavy decks, but the videos can no longer be played; only their preview image remains.">
@@ -452,6 +522,7 @@
           <i data-feather="alert-triangle"></i>
           ffmpeg not found: MP4 compression unavailable.
         </p>
+      </div>
       </div>
     </section>
   </div>

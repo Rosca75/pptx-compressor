@@ -40,10 +40,17 @@ export const state = {
 
   /**
    * Whether the right-hand Configuration panel is shown. Hidden by default;
-   * toggled by the sliders button in the top bar (see options.js). Not
-   * persisted between launches.
+   * toggled by the edge bar on the right border of the window or the x in the
+   * panel header (see options.js). Not persisted between launches.
    */
   configVisible: false,
+
+  /**
+   * Which Configuration panel sections are expanded, keyed by the section's
+   * data-section name. All collapsed on every launch; kept for the session
+   * only (never persisted).
+   */
+  configSectionsOpen: { general: false, images: false, videos: false },
 
   /**
    * True while a compression run (single or batch) is in progress. Used to
@@ -60,6 +67,8 @@ export const state = {
   /**
    * Per-image action overrides keyed by part name, e.g.
    * { "ppt/media/image3.png": "skip" }. Sent as options.perImageOverrides.
+   * Also holds the per-video choices from the Videos tab (same map, keyed by
+   * the video's part name), e.g. { "ppt/media/media1.mp4": "remove" }.
    */
   overrides: {},
 

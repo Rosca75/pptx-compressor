@@ -8,20 +8,35 @@
   /* minmax(0, ...) rather than plain 1fr: a 1fr track never shrinks below its
      content's minimum width, which let the top bar push the page wider than
      the window at narrow sizes (clipping Compress and the config toggle). */
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) var(--config-width);
   grid-template-rows: auto 1fr;
   height: 100vh;
+  /* The panel slides out past the right edge while its column shrinks;
+     clip it instead of letting it widen the page. */
+  overflow: hidden;
+  /* Animating the column width is what makes the panel slide in and out
+     (Chromium / WebView2 interpolates grid tracks with the same count). */
+  transition: grid-template-columns var(--config-slide);
 }
 
-/* Configuration panel hidden (the default; toggled from options.js): collapse
-   to a single column so the main area takes the full width. */
-.app-layout.config-hidden {
-  grid-template-areas:
-    "topbar"
-    "main";
-  grid-template-columns: minmax(0, 1fr);
+/* Configuration panel hidden (the default; toggled from options.js): the
+   panel column shrinks to zero so the main area takes the full width. The
+   grid keeps its two columns so the change can be animated. */
+.app-layout.config-hidden { grid-template-columns: minmax(0, 1fr) 0px; }
+/* Once slid out, the panel is made invisible so its controls cannot be
+   reached with Tab. visibility switches only after the slide (delay). */
+.app-layout.config-hidden .options-panel {
+  visibility: hidden;
+  transition: visibility 0s linear var(--config-slide-ms);
 }
-.app-layout.config-hidden .options-panel { display: none; }
+
+/* Users who ask the OS for less motion get an instant open / close. */
+@media (prefers-reduced-motion: reduce) {
+  .app-layout,
+  .app-layout.config-hidden .options-panel,
+  .config-edge,
+  .config-edge-handle { transition: none; }
+}
 
 /* ---------------------------------------------------------------------------
    Zone B — Top Bar
@@ -76,11 +91,11 @@
 /* Keep a long "Folder of PowerPoint files" label from widening the field. */
 .topbar-file > label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Fixed-size items keep their natural width; only the file field shrinks. */
-.topbar-logo, .mode-switch, .topbar-buttons, #config-toggle { flex-shrink: 0; }
+.topbar-logo, .mode-switch, .topbar-buttons { flex-shrink: 0; }
 
 .topbar-buttons { display: flex; align-items: center; gap: var(--space-sm); }
 
-/* Square icon-only button (config toggle in the top bar, close in the panel). */
+/* Square icon-only button (the close x in the panel header). */
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -88,9 +103,9 @@
   padding: var(--space-sm);
 }
 .icon-btn svg { width: 16px; height: 16px; }
-/* "Pressed" look while the configuration panel is open. */
-.icon-btn[aria-pressed="true"] { background: var(--primary); color: #fff; border-color: var(--primary); }
-/* Borderless variant used in the panel header. */
+/* Borderless variant used in the panel header. On hover / focus the icon
+   turns dark blue on a pale blue tint (high contrast; the old pressed-toggle
+   look turned white-on-light-grey on hover). */
 .icon-btn-plain {
   border: none;
   background: transparent;
@@ -98,8 +113,11 @@
   cursor: pointer;
   border-radius: var(--radius);
   padding: var(--space-xs);
+  transition: background var(--transition), color var(--transition);
 }
-.icon-btn-plain:hover { color: var(--primary); background: var(--bg-subtle); }
+.icon-btn-plain:hover,
+.icon-btn-plain:focus-visible { color: var(--primary); background: var(--primary-tint); }
+.icon-btn-plain:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 1px; }
 
 /* Progress bar row */
 .progress-section { margin-top: var(--space-md); }
@@ -152,10 +170,15 @@
 --------------------------------------------------------------------------- */
 .options-panel {
   grid-area: options;
+  /* Fixed width (not the track's): while the column animates to 0 the panel
+     keeps its size and slides out past the window edge. */
+  width: var(--config-width);
   background: var(--bg);
   border-left: 1px solid var(--border);
-  padding: var(--space-lg);
+  padding: var(--space-md);
   overflow-y: auto;
+  /* Compact spacing (CR5): tighter line height than the body text. */
+  line-height: 1.4;
 }
 
 .panel-header {
@@ -165,30 +188,62 @@
   font-weight: var(--font-weight-semi);
   font-size: 1rem;
   color: var(--primary);
-  margin-bottom: var(--space-md);
-  padding-bottom: var(--space-sm);
+  margin-bottom: var(--space-sm);
+  padding-bottom: var(--space-xs);
   border-bottom: 1px solid var(--border);
 }
 
-/* Configuration sections (General / Image / Video settings). */
-.config-section { margin-bottom: var(--space-md); }
-.config-section-title {
+/* Configuration sections (General / Image / Video settings). Each title is a
+   button that expands / collapses the section body (options.js). */
+.config-section { margin-bottom: var(--space-xs); }
+.config-section-heading { margin: 0; font-size: inherit; font-weight: inherit; }
+.config-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px var(--space-xs);
+  border: none;
+  border-bottom: 1px dashed var(--border);
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  font-family: var(--font);
   font-size: 0.75rem;
   font-weight: var(--font-weight-semi);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-light);
-  margin-bottom: var(--space-md);
-  padding-bottom: var(--space-xs);
-  border-bottom: 1px dashed var(--border);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
 }
+.config-section-toggle:hover { color: var(--primary); background: var(--primary-tint); }
+.config-section-toggle:focus-visible {
+  outline: 2px solid var(--primary-light);
+  outline-offset: -2px;
+  color: var(--primary);
+}
+.config-section-toggle[aria-expanded="true"] { color: var(--primary); }
+.config-section-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  transition: transform var(--transition);
+}
+/* Chevron points down when collapsed and up when expanded. */
+.config-section-toggle[aria-expanded="true"] .config-section-chevron { transform: rotate(180deg); }
+.config-section-body { padding: var(--space-sm) var(--space-xs) 0; }
 
 .option-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-lg);
+  gap: var(--space-xs);
+  margin-bottom: var(--space-sm);
 }
+/* Compact form controls inside the panel (same font size, less padding). */
+.options-panel input[type="number"],
+.options-panel select { padding: 4px var(--space-sm); }
+.options-panel .option-warning { margin-top: 0; padding: var(--space-xs) var(--space-sm); }
 .option-label {
   font-size: var(--font-size-small);
   font-weight: var(--font-weight-semi);
@@ -210,3 +265,98 @@
   border-top: 1px solid var(--border);
   padding-top: var(--space-md);
 }
+
+/* ---------------------------------------------------------------------------
+   Configuration edge bar (#config-edge) — a "window blind" on the right edge
+   of the main area. It shares the main grid cell and hugs its right side, so
+   it follows the panel's left edge when the panel is open. It is offset by
+   the main area's scrollbar width (--edge-scrollbar, set in options.js) so
+   it never covers the scrollbar, and it only spans the main area's right
+   padding, so it never overlaps the table.
+   States: resting = faint hairline; .edge-near (mouse within ~36px of the
+   edge, options.js) = visible tinted bar with handle; :hover = stronger tint
+   with a dark-blue icon (CR4); :focus-visible = like hover plus an outline.
+--------------------------------------------------------------------------- */
+.config-edge {
+  grid-area: main;
+  justify-self: end;
+  align-self: stretch;
+  position: relative;
+  z-index: 1;
+  width: 10px;
+  margin-right: var(--edge-scrollbar, 0px);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  transition: width var(--transition), background var(--transition);
+}
+/* The resting hairline along the right side of the bar. */
+.config-edge::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 2px;
+  background: var(--primary-light);
+  opacity: 0.12;
+  transition: opacity var(--transition), width var(--transition);
+}
+/* The grab handle: a small pill, centred vertically, holding the icons. */
+.config-edge-handle {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-sm) 2px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  color: var(--text-light);
+  pointer-events: none; /* clicks go to the bar button itself */
+  opacity: 0;
+  transform: translate(6px, -50%);
+  transition: opacity var(--transition), transform var(--transition),
+              background var(--transition), color var(--transition),
+              border-color var(--transition);
+}
+.config-edge-handle svg { width: 14px; height: 14px; display: block; }
+/* Only one chevron shows: left (open the panel) or right (close it). */
+.config-edge-icon-close { display: none; }
+.config-edge[aria-expanded="true"] .config-edge-icon-open { display: none; }
+.config-edge[aria-expanded="true"] .config-edge-icon-close { display: block; }
+
+/* Mouse near the edge, hovering, or keyboard focus: the bar appears. */
+.config-edge.edge-near,
+.config-edge:hover,
+.config-edge:focus-visible {
+  width: 22px;
+  background: rgba(74, 144, 226, 0.08);
+}
+.config-edge.edge-near::before,
+.config-edge:hover::before,
+.config-edge:focus-visible::before { opacity: 1; width: 3px; }
+.config-edge.edge-near .config-edge-handle,
+.config-edge:hover .config-edge-handle,
+.config-edge:focus-visible .config-edge-handle {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+/* Directly hovered or focused: highlighted, with a dark-blue icon on a pale
+   blue tint (high contrast; CR4). */
+.config-edge:hover,
+.config-edge:focus-visible { background: rgba(74, 144, 226, 0.16); }
+.config-edge:hover .config-edge-handle,
+.config-edge:focus-visible .config-edge-handle {
+  color: var(--primary);
+  background: var(--primary-tint);
+  border-color: var(--primary-light);
+}
+.config-edge:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.config-edge:focus:not(:focus-visible) { outline: none; }
