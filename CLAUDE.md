@@ -77,7 +77,7 @@ pptx-compressor/
         ├── batch.js                   Folder mode: mode switch + folder scan + batch run + report
         ├── tabs.js                    Main area: composition breakdown + Images/Videos/Fonts tabs
         ├── table.js                   Images tab: previews, override, sorting
-        ├── videos.js                  Videos tab: list of video parts
+        ├── videos.js                  Videos tab: per-video Compress/Skip/Remove + bulk bar
         ├── fonts.js                   Fonts tab: per-family embedded-font selection
         └── report.js                  Before/after report card + per-image results
 ```
@@ -213,7 +213,7 @@ static/js/
 ├── batch.js      Folder mode: Single/Folder switch, folder scan + batch run + polling + report
 ├── tabs.js       Main area orchestrator: composition bar + Images/Videos/Fonts tabs
 ├── table.js      Renders the Images tab (media parts, excluding videos)
-├── videos.js     Renders the Videos tab (list of video parts)
+├── videos.js     Renders the Videos tab (per-video choices, bulk bar, estimates)
 ├── fonts.js      Renders the Fonts tab (per-family embedded-font selection)
 └── report.js     Renders the before/after report card
 ```
@@ -225,8 +225,19 @@ file-composition breakdown that shows where the bytes actually are (images /
 videos / fonts / other). Each tab header shows that category's size and
 potential saving, and a tab is greyed out when its category is empty. Videos and
 fonts are acted on as follows: per-font strip in the Fonts tab; video remove/compress
-in the Configuration panel.
-
+in the Configuration panel as the default, with a per-video choice in the Videos tab.
+
+The **Videos tab** mirrors the Images tab: row checkboxes + select-all, a bulk
+bar (quick actions Skip all / Compress all / Remove all with no selection, bulk
+override controls with a selection), and a per-video Compress / Skip / Remove
+choice. Compress = follow the Configuration panel's video settings (sent as no
+override); Skip = keep the video as-is even if "Remove videos" is ticked;
+Remove = swap in the placeholder MP4 (`actRemoveVideo`, never the 1x1 image
+removal). The choices share `state.overrides` / `PerImageOverrides` with the
+images. The Proposed action / Est. size columns follow the panel live using
+`MediaInfo.videoEstimates`; a non-MP4 video set to Compress reads "kept" (only
+MP4 can be compressed) unless "Remove videos" is ticked.
+
 The **Configuration panel** (right) is hidden by default and toggled from the top
 bar. Its sections follow the active tab: Images (and before analysis / Folder
 mode) = General settings + Image compression settings; Videos = General settings +
@@ -280,6 +291,8 @@ the user's data.
    placeholder MP4 (relationships/content types stay intact), and MP4
    compression shells out to an external `ffmpeg` executable (CGo stays
    forbidden; without ffmpeg the option is disabled and originals are kept).
+   A per-video override from the Videos tab wins over those options: "skip"
+   keeps the video, "remove" uses the same placeholder-MP4 path.
 7. **Alpha detection samples the full alpha channel.** Do not trust the format
    or metadata — an RGBA PNG can be entirely opaque (a JPEG-conversion
    candidate). Decide transparency by scanning actual pixels.

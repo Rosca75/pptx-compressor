@@ -137,6 +137,18 @@ type MediaInfo struct {
 	// EstimatedBytes is the predicted size after the proposed action. Used to
 	// show estimated savings before the user commits to compression.
 	EstimatedBytes int64 `json:"estimatedBytes"`
+
+	// VideoEstimates is filled for video parts only (nil, and omitted from the
+	// JSON, for images). It maps each video handling the UI can pick to the
+	// predicted size afterwards, so the Videos tab can update its "Proposed
+	// action" / "Est. size" columns when the user changes the Configuration
+	// panel's video settings, without re-analysing. Keys:
+	//   "remove"     the per-video Remove choice (placeholder MP4)
+	//   "removeAll"  the panel's "Remove videos" checkbox (placeholder MP4)
+	//   "light", "balanced", "aggressive", "extreme"
+	//                the panel's MP4 compression levels
+	// A key is absent when that handling would leave the video unchanged.
+	VideoEstimates map[string]int64 `json:"videoEstimates,omitempty"`
 }
 
 // =============================================================================
@@ -320,7 +332,9 @@ type CompressionOptions struct {
 
 	// PerImageOverrides maps a part name (e.g. "ppt/media/image3.png") to an
 	// explicit action that overrides the global plan for that single image,
-	// e.g. "skip" or "remove".
+	// e.g. "skip" or "remove". Video parts use the same map (per-video choices
+	// from the Videos tab): "skip" keeps the video as-is even when RemoveVideos
+	// is on, and "remove" swaps it for the placeholder MP4 (actRemoveVideo).
 	PerImageOverrides map[string]string `json:"perImageOverrides"`
 }
 

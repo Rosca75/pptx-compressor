@@ -435,7 +435,8 @@ func effectiveMaxEdge(m MediaInfo, opts CompressionOptions) int {
 // Matrix (first matching row wins):
 //
 //	bytes < minSize                         → Skip
-//	per-image override                      → override (skip / remove)
+//	per-image override                      → override (skip / remove;
+//	                                          remove on a video → placeholder MP4)
 //	EMF / WMF / SVG / media / unknown       → Skip (vector or non-raster)
 //	animated GIF                            → Skip (handled by caller via bytes)
 //	JPEG                                    → recompress JPEG (jpegli)
@@ -447,12 +448,22 @@ func DecideAction(m MediaInfo, opts CompressionOptions) Action {
 	opts = resolveOptions(opts)
 
 	// Per-image override takes precedence over everything except: an override is
-	// still meaningful below the size threshold.
+	// still meaningful below the size threshold. The same map also carries the
+	// per-video choices from the Videos tab (keyed by the video's part name).
 	if ov, ok := opts.PerImageOverrides[m.PartName]; ok {
 		switch strings.ToLower(ov) {
 		case "skip":
+			// Skip wins for images AND videos: a skipped video stays as-is
+			// even when the global "Remove videos" option is ticked.
 			return Action{Kind: actSkip}
 		case "remove":
+			// A video is removed exactly like the global "Remove videos"
+			// option does it: its bytes become the tiny placeholder MP4, so the
+			// part name, relationships and content type all stay valid. The
+			// 1x1 image placeholder of actRemove is not a valid video.
+			if m.IsVideo {
+				return Action{Kind: actRemoveVideo}
+			}
 			return Action{Kind: actRemove}
 			// "auto"/"force" fall through to the normal decision.
 		}
