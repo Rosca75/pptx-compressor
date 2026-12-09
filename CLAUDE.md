@@ -72,7 +72,7 @@ pptx-compressor/
         ├── helpers.js      42 lines   Pure formatting utilities
         ├── components.js   59 lines   showToast(), showConfirm()
         ├── analyze.js                 File picker + Analyze flow → renderAnalysis
-        ├── options.js                 Configuration panel: sections per tab, presets, read/enable, WebP + video wiring
+        ├── options.js                 Configuration panel: edge-bar show/hide, collapsible sections per tab, presets, read/enable, WebP + video wiring
         ├── compress.js    108 lines   StartCompression + progress polling + Cancel
         ├── batch.js                   Folder mode: mode switch + folder scan + batch run + report
         ├── tabs.js                    Main area: composition breakdown + Images/Videos/Fonts tabs
@@ -208,7 +208,7 @@ static/js/
 ├── helpers.js    Pure formatting utilities (formatBytes, formatSavings, ...)
 ├── components.js showToast(), showConfirm()
 ├── analyze.js    File picker + Analyze flow → renderAnalysis
-├── options.js    Configuration panel: sections per tab, read values, enable/disable, video wiring
+├── options.js    Configuration panel: edge bar, collapsible sections per tab, read values, enable/disable, video wiring
 ├── compress.js   StartCompression + GetProgress polling loop + Cancel
 ├── batch.js      Folder mode: Single/Folder switch, folder scan + batch run + polling + report
 ├── tabs.js       Main area orchestrator: composition bar + Images/Videos/Fonts tabs
@@ -225,10 +225,28 @@ file-composition breakdown that shows where the bytes actually are (images /
 videos / fonts / other). Each tab header shows that category's size and
 potential saving, and a tab is greyed out when its category is empty. Videos and
 fonts are acted on as follows: per-font strip in the Fonts tab; video remove/compress
-in the Configuration panel.
-
-The **Configuration panel** (right) is hidden by default and toggled from the top
-bar. Its sections follow the active tab: Images (and before analysis / Folder
+in the Configuration panel.
+
+
+
+The **Configuration panel** (right) is hidden by default (every launch, not
+persisted). There is no top-bar toggle: it is opened from the **edge bar**
+(`#config-edge`), a thin "window blind" on the right edge of the main area that
+fades in only when the mouse comes within ~36px of that edge (or it gets
+keyboard focus). Clicking it slides the panel in; while the panel is open the
+bar sits at the panel's left edge and clicking it again closes it (the panel's
+X still closes it too). The bar is a focusable button (`aria-expanded`,
+`aria-controls="options-panel"`, tooltip Show/Hide configuration), is offset by
+the main area's scrollbar width so it never covers the scrollbar, and only
+spans the main area's right padding. Open/closed is the `.config-hidden` class
+on `#app-layout`: it shrinks the panel's grid column to 0 (animated) and makes
+the panel `visibility: hidden` after the slide. The three sections (General /
+Image / Video settings) are collapsible: each title is a button with
+`aria-expanded` and a chevron, all collapsed at launch, state kept in
+`state.configSectionsOpen` for the session only. Icon hover states use the
+dark-blue `--primary` icon on the pale `--primary-tint` background. Spacing in
+the panel is compact so all settings fit a 900px-tall window without
+scrolling. Its sections follow the active tab: Images (and before analysis / Folder
 mode) = General settings + Image compression settings; Videos = General settings +
 Video compression settings; Fonts = General settings only. General settings =
 output file + cleanup; the preset only affects image settings. Explanations live
@@ -244,13 +262,14 @@ user-visible text.
 ┌────────────────────────────────────────────────────────────────┐
 │  Top Bar: [file path][Open…]  [Analyze][Compress][Cancel]      │
 │  [━━━━━━━━━ progress bar (during compression) ━━━━━━━━━━━]     │
-├───────────────────────────────────────────┬────────────────────┤
-│  Main Area                                 │  Configuration     │
-│  Composition bar (images/videos/fonts/…)   │  General settings  │
-│  [ Images | Videos | Fonts ] tabs          │  + Image or Video  │
-│  active tab's table / font list            │  settings (per tab,│
-│  + before/after report card                │  hidden by default)│
-└───────────────────────────────────────────┴────────────────────┘
+├─────────────────────────────────────────┬─┬────────────────────┤
+│  Main Area                              │▌│  Configuration [x] │
+│  Composition bar (images/videos/fonts/…)│▌│  > General settings│
+│  [ Images | Videos | Fonts ] tabs       │▌│  > Image or Video  │
+│  active tab's table / font list         │▌│    settings (per   │
+│  + before/after report card             │▌│    tab; collapsible│
+│                       edge bar --->     │▌│    hidden at start)│
+└─────────────────────────────────────────┴─┴────────────────────┘
 ```
 
 ---

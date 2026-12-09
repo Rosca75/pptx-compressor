@@ -4,10 +4,12 @@
 // CompressionRequest. Controls start disabled in index.html and are enabled
 // once a file has been analysed.
 //
-// The panel is hidden by default and shown/hidden with the sliders button in
-// the top bar (or the x in the panel header); see setConfigVisible(). It has
-// three sections (General / Image / Video settings) and syncConfigSections()
-// shows the ones relevant to the active main-area tab. The preset selector seeds the fine-grained
+// The panel is hidden by default and shown/hidden with the edge bar on the
+// right border of the window (or the x in the panel header); see
+// setConfigVisible() and initEdgeBar(). It has three collapsible sections
+// (General / Image / Video settings, all collapsed at launch; see
+// setSectionOpen()) and syncConfigSections() shows the ones relevant to the
+// active main-area tab. The preset selector seeds the fine-grained
 // controls; moving a slider or toggling a checkbox afterwards overrides the
 // preset (exactly like resolveOptions on the Go side).
 
@@ -20,6 +22,10 @@ const PRESETS = {
   balanced:   { jpegQuality: 82, maxEdgePx: 1920, convertOpaquePng: true,  quantizeTransparentPng: false },
   aggressive: { jpegQuality: 72, maxEdgePx: 1440, convertOpaquePng: true,  quantizeTransparentPng: true  },
 };
+
+// How close (in px) the mouse must come to the right edge of the main area
+// before the edge bar fades in.
+const EDGE_PROXIMITY_PX = 36;
 
 // Cache the control elements once per call (cheap; keeps the code readable).
 function els() {
@@ -56,14 +62,21 @@ function selectedOutputMode(radios) {
 export function initOptions() {
   const e = els();
 
-  // Show/hide the whole Configuration panel. Both the top-bar toggle and the
-  // close (x) button in the panel header flip state.configVisible.
-  const toggleBtn = document.getElementById('config-toggle');
-  if (toggleBtn) toggleBtn.addEventListener('click', () => setConfigVisible(!state.configVisible));
+  // Show/hide the whole Configuration panel. The edge bar toggles it; the
+  // close (x) button in the panel header only closes it.
+  initEdgeBar();
   const closeBtn = document.getElementById('config-close');
   if (closeBtn) closeBtn.addEventListener('click', () => setConfigVisible(false));
   setConfigVisible(state.configVisible); // apply the initial (hidden) state
   syncConfigSections();
+
+  // Collapsible section headers: clicking (or Enter/Space, native to
+  // <button>) flips that section. Apply the initial (collapsed) state too.
+  document.querySelectorAll('.config-section-toggle').forEach((btn) => {
+    const key = btn.dataset.section;
+    btn.addEventListener('click', () => setSectionOpen(key, !state.configSectionsOpen[key]));
+    setSectionOpen(key, !!state.configSectionsOpen[key]);
+  });
 
   // Live-update the quality label as the slider moves.
   if (e.quality && e.qualityValue) {
@@ -134,20 +147,106 @@ export function initOptions() {
 }
 
 /**
- * Show or hide the Configuration panel and update the toggle button's tooltip
- * and pressed state. When hidden, the .config-hidden class on the layout grid
- * (see layout.css) gives the main area the full window width.
+ * Show or hide the Configuration panel and update the edge bar's tooltip,
+ * label and aria-expanded. When hidden, the .config-hidden class on the layout
+ * grid (see layout.css) shrinks the panel column to zero so the main area
+ * gets the full window width; the column width transitions, which makes the
+ * panel slide in and out.
  * @param {boolean} visible
  */
 export function setConfigVisible(visible) {
   state.configVisible = !!visible;
   const layout = document.getElementById('app-layout');
   if (layout) layout.classList.toggle('config-hidden', !state.configVisible);
-  const btn = document.getElementById('config-toggle');
-  if (btn) {
-    btn.title = state.configVisible ? 'Hide configuration' : 'Show configuration';
-    btn.setAttribute('aria-pressed', state.configVisible ? 'true' : 'false');
+  const bar = document.getElementById('config-edge');
+  if (bar) {
+    const label = state.configVisible ? 'Hide configuration' : 'Show configuration';
+    bar.title = label;
+    bar.setAttribute('aria-label', label);
+    bar.setAttribute('aria-expanded', state.configVisible ? 'true' : 'false');
   }
+}
+
+/**
+ * Wire the edge bar (#config-edge): a thin vertical "window blind" against the
+ * right edge of the main area that opens / closes the Configuration panel.
+ *
+ * It is nearly invisible until the mouse comes within EDGE_PROXIMITY_PX of
+ * that edge; then the .edge-near class fades it in (CSS transitions do the
+ * animation). Keyboard focus shows it too (:focus-visible in layout.css).
+ *
+ * The main area's vertical scrollbar also sits on that edge, so the bar is
+ * shifted left by the scrollbar's width (the --edge-scrollbar variable) and
+ * never covers it: scrolling with the scrollbar keeps working.
+ */
+function initEdgeBar() {
+  const bar = document.getElementById('config-edge');
+  const main = document.querySelector('.main-area');
+  if (!bar || !main) return;
+
+  bar.addEventListener('click', () => setConfigVisible(!state.configVisible));
+
+  // Width of the main area's vertical scrollbar (0 when it has none):
+  // offsetWidth includes the scrollbar, clientWidth does not (the main area
+  // has no left/right border, so the difference is the scrollbar alone).
+  const syncScrollbarOffset = () => {
+    const sb = Math.max(0, main.offsetWidth - main.clientWidth);
+    bar.style.setProperty('--edge-scrollbar', sb + 'px');
+  };
+  syncScrollbarOffset();
+
+  // Mouse proximity: at most one check per animation frame, however fast
+  // mousemove fires. "Near" = within EDGE_PROXIMITY_PX of the main area's
+  // right edge (where the bar lives), vertically inside the main area.
+  let pending = false;
+  let lastX = -1;
+  let lastY = -1;
+  const check = () => {
+    pending = false;
+    syncScrollbarOffset();
+    const r = main.getBoundingClientRect();
+    const near = lastX >= r.right - EDGE_PROXIMITY_PX && lastX <= r.right + 4 &&
+                 lastY >= r.top && lastY <= r.bottom;
+    bar.classList.toggle('edge-near', near);
+  };
+  document.addEventListener('mousemove', (ev) => {
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    if (!pending) { pending = true; requestAnimationFrame(check); }
+  }, { passive: true });
+
+  // The mouse left the window (e.g. past the right border): hide the bar.
+  document.documentElement.addEventListener('mouseleave', () => {
+    bar.classList.remove('edge-near');
+  });
+
+  // Content and window size change whether the main area scrolls.
+  window.addEventListener('resize', syncScrollbarOffset);
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(syncScrollbarOffset);
+    ro.observe(main);
+    const content = document.getElementById('results-area');
+    if (content) ro.observe(content);
+  }
+}
+
+/**
+ * Expand or collapse one Configuration section. The header button carries
+ * aria-expanded (which also rotates its chevron in CSS) and the body is
+ * shown/hidden with the `hidden` attribute. The open/closed choice is kept in
+ * state.configSectionsOpen for this session only.
+ * Independent of syncConfigSections(), which shows/hides whole sections per
+ * tab: a section keeps its expanded/collapsed state while it is not shown.
+ * @param {string} key - "general" | "images" | "videos" (data-section).
+ * @param {boolean} open
+ */
+export function setSectionOpen(key, open) {
+  state.configSectionsOpen[key] = !!open;
+  const btn = document.querySelector('.config-section-toggle[data-section="' + key + '"]');
+  if (!btn) return;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const body = document.getElementById(btn.getAttribute('aria-controls'));
+  if (body) body.hidden = !open;
 }
 
 /**

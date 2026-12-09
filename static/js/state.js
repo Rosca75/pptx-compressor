@@ -40,10 +40,17 @@ export const state = {
 
   /**
    * Whether the right-hand Configuration panel is shown. Hidden by default;
-   * toggled by the sliders button in the top bar (see options.js). Not
-   * persisted between launches.
+   * toggled by the edge bar on the right border of the window or the x in the
+   * panel header (see options.js). Not persisted between launches.
    */
   configVisible: false,
+
+  /**
+   * Which Configuration panel sections are expanded, keyed by the section's
+   * data-section name. All collapsed on every launch; kept for the session
+   * only (never persisted).
+   */
+  configSectionsOpen: { general: false, images: false, videos: false },
 
   /**
    * True while a compression run (single or batch) is in progress. Used to

@@ -7,6 +7,7 @@
   /* Primary */
   --primary:          #1A3A5C;   /* Deep blue — buttons, links, interactive */
   --primary-light:    #4A90E2;   /* Sky blue — accents, active states */
+  --primary-tint:     #E8F0FB;   /* Pale blue — hover background behind dark-blue icons */
 
   /* Secondary */
   --success:          #50C878;   /* Mint green — success, savings */
@@ -43,6 +44,11 @@
   --shadow:           0 2px 4px rgba(0,0,0,0.05);
   --shadow-md:        0 4px 8px rgba(0,0,0,0.08);
   --transition:       200ms ease;
+
+  /* Configuration panel */
+  --config-width:     300px;     /* Panel width (grid column when open) */
+  --config-slide-ms:  220ms;     /* Slide-in / slide-out duration */
+  --config-slide:     var(--config-slide-ms) ease;
 }
 
 html { font-size: 14px; }
